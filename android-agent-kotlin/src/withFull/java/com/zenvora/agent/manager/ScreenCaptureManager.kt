@@ -2,14 +2,18 @@ package com.zenvora.agent.manager
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.WindowManager
@@ -33,16 +37,21 @@ class ScreenCaptureManager(private val context: Context) {
     private var captureJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.Default + Job())
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var captureThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
 
     private var isCapturing = false
     private var captureInterval = 33L
-    private var jpegQuality = 38
+    private var jpegQuality = 40
     private var maxWidth = 540
     private var onFrame: ((ByteArray) -> Unit)? = null
     private var lastFrameBytes = 0
-    private val encoding = java.util.concurrent.atomic.AtomicBoolean(false)
     private var lastPushAt = 0L
     private var reusableBitmap: Bitmap? = null
+    private var reusableCroppedBitmap: Bitmap? = null
+    private var reusableCanvas: Canvas? = null
+    private val srcRect = Rect()
+    private val dstRect = Rect()
     private val reusableStream = ByteArrayOutputStream(32 * 1024)
 
     fun setFrameCallback(callback: (ByteArray) -> Unit) {
@@ -106,32 +115,28 @@ class ScreenCaptureManager(private val context: Context) {
         val width = maxWidth.coerceAtMost(full.first).coerceAtLeast(320)
         val height = ((full.second.toFloat() / full.first) * width).toInt().coerceAtLeast(1)
         val dpi = context.resources.displayMetrics.densityDpi.coerceAtLeast(160)
+        val thread = HandlerThread("ScreenCaptureThread").apply { start() }
+        val handler = Handler(thread.looper)
+        captureThread = thread
+        captureHandler = handler
         val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         reader.setOnImageAvailableListener({ r ->
             if (!isCapturing) {
                 r.acquireLatestImage()?.close()
                 return@setOnImageAvailableListener
             }
-            val now = android.os.SystemClock.elapsedRealtime()
+            val now = SystemClock.elapsedRealtime()
             if (now - lastPushAt < captureInterval) {
                 r.acquireLatestImage()?.close()
                 return@setOnImageAvailableListener
             }
-            if (!encoding.compareAndSet(false, true)) {
-                r.acquireLatestImage()?.close()
-                return@setOnImageAvailableListener
-            }
             lastPushAt = now
-            scope.launch {
-                try {
-                    captureScreenFrame()
-                } catch (e: Exception) {
-                    Log.e(TAG, "Frame error: ${e.message}")
-                } finally {
-                    encoding.set(false)
-                }
+            try {
+                captureScreenFrame()
+            } catch (e: Exception) {
+                Log.e(TAG, "Frame error: ${e.message}")
             }
-        }, mainHandler)
+        }, handler)
         imageReader = reader
         try {
             virtualDisplay = projection.createVirtualDisplay(
@@ -142,7 +147,7 @@ class ScreenCaptureManager(private val context: Context) {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 reader.surface,
                 null,
-                mainHandler
+                handler
             )
             Log.i(TAG, "VirtualDisplay ${width}x${height} dpi=$dpi")
         } catch (e: Exception) {
@@ -185,14 +190,19 @@ class ScreenCaptureManager(private val context: Context) {
 
     fun applyQuality(label: String) {
         when (label.lowercase()) {
+            "fast", "saver" -> {
+                jpegQuality = 40
+                maxWidth = 540
+                captureInterval = 33
+            }
             "low" -> {
                 jpegQuality = 35
                 maxWidth = 540
                 captureInterval = 50
             }
-            "high" -> {
-                jpegQuality = 58
-                maxWidth = 1080
+            "high", "ultra" -> {
+                jpegQuality = 56
+                maxWidth = 960
                 captureInterval = 33
             }
             else -> {
@@ -224,10 +234,17 @@ class ScreenCaptureManager(private val context: Context) {
             }
             bmp.copyPixelsFromBuffer(buffer)
             val jpeg = if (bitmapWidth != image.width) {
-                val cropped = Bitmap.createBitmap(bmp, 0, 0, image.width, image.height)
-                val out = compressBitmap(cropped)
-                cropped.recycle()
-                out
+                var cropped = reusableCroppedBitmap
+                if (cropped == null || cropped.isRecycled || cropped.width != image.width || cropped.height != image.height) {
+                    cropped?.recycle()
+                    cropped = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+                    reusableCroppedBitmap = cropped
+                    reusableCanvas = Canvas(cropped)
+                }
+                srcRect.set(0, 0, image.width, image.height)
+                dstRect.set(0, 0, image.width, image.height)
+                reusableCanvas?.drawBitmap(bmp, srcRect, dstRect, null)
+                compressBitmap(cropped)
             } else {
                 compressBitmap(bmp)
             }
@@ -264,6 +281,14 @@ class ScreenCaptureManager(private val context: Context) {
         virtualDisplay = null
         imageReader?.close()
         imageReader = null
+        captureThread?.quitSafely()
+        captureThread = null
+        captureHandler = null
+        reusableCanvas = null
+        reusableCroppedBitmap?.recycle()
+        reusableCroppedBitmap = null
+        reusableBitmap?.recycle()
+        reusableBitmap = null
     }
 
     fun release() {
