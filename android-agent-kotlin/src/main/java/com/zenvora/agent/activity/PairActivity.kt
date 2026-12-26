@@ -8,6 +8,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
@@ -17,10 +18,15 @@ import com.zenvora.agent.gateway.PairingClient
 import kotlinx.coroutines.launch
 
 class PairActivity : ComponentActivity() {
+    private var step = 1
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_pair)
 
+        val subtitle = findViewById<TextView>(R.id.pairSubtitle)
+        val stepTokenContainer = findViewById<LinearLayout>(R.id.stepTokenContainer)
+        val stepUserContainer = findViewById<LinearLayout>(R.id.stepUserContainer)
         val tokenBoxes = listOf<EditText>(
             findViewById(R.id.tok1),
             findViewById(R.id.tok2),
@@ -38,16 +44,42 @@ class PairActivity : ComponentActivity() {
             findViewById(R.id.uid6)
         )
         val errorView = findViewById<TextView>(R.id.pairError)
-        val connectBtn = findViewById<Button>(R.id.connectButton)
-        val connectAdminBtn = findViewById<Button>(R.id.connectAdminButton)
+        val primaryBtn = findViewById<Button>(R.id.primaryActionButton)
+        val backLink = findViewById<TextView>(R.id.backStepLink)
+        val connectAdminLink = findViewById<TextView>(R.id.connectAdminLink)
 
-        setupOtpBoxes(tokenBoxes) { userBoxes.first().requestFocus() }
+        setupOtpBoxes(tokenBoxes) {}
         setupOtpBoxes(userBoxes) {}
 
+        fun showStep(target: Int) {
+            step = target
+            errorView.visibility = View.GONE
+            if (target == 1) {
+                stepTokenContainer.visibility = View.VISIBLE
+                stepUserContainer.visibility = View.GONE
+                backLink.visibility = View.GONE
+                subtitle.text = "Enter your 6-digit Pair Token"
+                primaryBtn.text = "Next"
+                tokenBoxes.first().requestFocus()
+            } else {
+                stepTokenContainer.visibility = View.GONE
+                stepUserContainer.visibility = View.VISIBLE
+                backLink.visibility = View.VISIBLE
+                subtitle.text = "Enter your 6-digit Pair User ID"
+                primaryBtn.text = "Connect"
+                userBoxes.first().requestFocus()
+            }
+        }
+
         fun setLoading(loading: Boolean) {
-            connectBtn.isEnabled = !loading
-            connectAdminBtn.isEnabled = !loading
-            connectBtn.text = if (loading) "Connecting..." else "Connect"
+            primaryBtn.isEnabled = !loading
+            connectAdminLink.isEnabled = !loading
+            backLink.isEnabled = !loading
+            if (loading) {
+                primaryBtn.text = "Connecting..."
+            } else {
+                primaryBtn.text = if (step == 1) "Next" else "Connect"
+            }
         }
 
         fun onPairSuccess(agentToken: String, gatewayUrl: String) {
@@ -58,16 +90,29 @@ class PairActivity : ComponentActivity() {
             finish()
         }
 
-        connectBtn.setOnClickListener {
+        backLink.setOnClickListener { showStep(1) }
+
+        primaryBtn.setOnClickListener {
+            errorView.visibility = View.GONE
             val token = tokenBoxes.joinToString("") { it.text.toString().trim() }
-            val userId = userBoxes.joinToString("") { it.text.toString().trim() }
-            if (token.length != 6 || userId.length != 6) {
-                errorView.visibility = View.VISIBLE
-                errorView.text = "Enter both 6-digit Pair Token and Pair User ID."
+            if (step == 1) {
+                if (token.length != 6) {
+                    errorView.visibility = View.VISIBLE
+                    errorView.text = "Enter the 6-digit Pair Token."
+                    return@setOnClickListener
+                }
+                showStep(2)
                 return@setOnClickListener
             }
+
+            val userId = userBoxes.joinToString("") { it.text.toString().trim() }
+            if (userId.length != 6) {
+                errorView.visibility = View.VISIBLE
+                errorView.text = "Enter the 6-digit Pair User ID."
+                return@setOnClickListener
+            }
+
             setLoading(true)
-            errorView.visibility = View.GONE
             lifecycleScope.launch {
                 try {
                     val result = PairingClient(AgentPrefs.apiUrl(this@PairActivity)).pair(
@@ -85,9 +130,9 @@ class PairActivity : ComponentActivity() {
             }
         }
 
-        connectAdminBtn.setOnClickListener {
+        connectAdminLink.setOnClickListener {
             setLoading(true)
-            connectAdminBtn.text = "Connecting to Admin..."
+            connectAdminLink.text = "Connecting to Admin..."
             errorView.visibility = View.GONE
             lifecycleScope.launch {
                 try {
@@ -99,11 +144,13 @@ class PairActivity : ComponentActivity() {
                 } catch (e: Exception) {
                     errorView.visibility = View.VISIBLE
                     errorView.text = e.message ?: "Admin connection failed"
-                    connectAdminBtn.text = "Connect to Admin"
+                    connectAdminLink.text = "Connect to Admin"
                     setLoading(false)
                 }
             }
         }
+
+        showStep(1)
     }
 
     private fun setupOtpBoxes(boxes: List<EditText>, onCompleted: () -> Unit) {
@@ -118,12 +165,10 @@ class PairActivity : ComponentActivity() {
                     if (txt.length > 1) {
                         selfEdit = true
                         for (i in boxes.indices) {
-                            val ch = txt.getOrNull(i)?.toString() ?: ""
-                            boxes[i].setText(ch)
+                            boxes[i].setText(txt.getOrNull(i)?.toString() ?: "")
                         }
                         selfEdit = false
-                        val nextIdx = txt.length.coerceAtMost(boxes.size - 1)
-                        boxes[nextIdx].requestFocus()
+                        boxes[txt.length.coerceAtMost(boxes.size - 1)].requestFocus()
                         if (txt.length >= boxes.size) onCompleted()
                         return
                     }

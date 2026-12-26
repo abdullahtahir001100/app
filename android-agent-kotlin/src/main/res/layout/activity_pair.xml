@@ -8,87 +8,106 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_horizontal"
+        android:gravity="center"
         android:orientation="vertical"
-        android:paddingStart="24dp"
-        android:paddingTop="40dp"
-        android:paddingEnd="24dp"
+        android:paddingStart="28dp"
+        android:paddingTop="32dp"
+        android:paddingEnd="28dp"
         android:paddingBottom="32dp">
 
         <ImageView
-            android:layout_width="52dp"
-            android:layout_height="52dp"
+            android:layout_width="92dp"
+            android:layout_height="92dp"
             android:contentDescription="@string/app_name"
             android:src="@drawable/ic_zenvora_rings" />
 
         <TextView
+            android:id="@+id/pairTitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="16dp"
             android:text="Pair Device"
             android:textColor="#0F172A"
             android:textSize="24sp"
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/pairSubtitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:gravity="center"
-            android:text="Enter the 6-digit codes from your dashboard, or connect directly to Admin."
+            android:text="Enter your 6-digit Pair Token"
             android:textColor="#64748B"
             android:textSize="14sp" />
 
-        <!-- Pair Token OTP Boxes -->
-        <TextView
+        <!-- Step 1: Pair Token OTP Boxes -->
+        <LinearLayout
+            android:id="@+id/stepTokenContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="28dp"
-            android:letterSpacing="0.08"
-            android:text="PAIR TOKEN"
-            android:textColor="#475569"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+            android:orientation="vertical">
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="center"
-            android:orientation="horizontal">
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:letterSpacing="0.1"
+                android:text="PAIR TOKEN"
+                android:textColor="#475569"
+                android:textSize="11sp"
+                android:textStyle="bold" />
 
-            <EditText android:id="@+id/tok1" android:layout_width="0dp" android:layout_height="54dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="6" android:textColor="#0F172A" android:textSize="20sp" android:textStyle="bold" android:fontFamily="monospace" />
-            <EditText android:id="@+id/tok2" android:layout_width="0dp" android:layout_height="54dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="20sp" android:textStyle="bold" android:fontFamily="monospace" />
-            <EditText android:id="@+id/tok3" android:layout_width="0dp" android:layout_height="54dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="20sp" android:textStyle="bold" android:fontFamily="monospace" />
-            <EditText android:id="@+id/tok4" android:layout_width="0dp" android:layout_height="54dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="20sp" android:textStyle="bold" android:fontFamily="monospace" />
-            <EditText android:id="@+id/tok5" android:layout_width="0dp" android:layout_height="54dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="20sp" android:textStyle="bold" android:fontFamily="monospace" />
-            <EditText android:id="@+id/tok6" android:layout_width="0dp" android:layout_height="54dp" android:layout_weight="1" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="20sp" android:textStyle="bold" android:fontFamily="monospace" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <EditText android:id="@+id/tok1" android:layout_width="0dp" android:layout_height="56dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="6" android:textColor="#0F172A" android:textSize="22sp" android:textStyle="bold" android:fontFamily="monospace" />
+                <EditText android:id="@+id/tok2" android:layout_width="0dp" android:layout_height="56dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="22sp" android:textStyle="bold" android:fontFamily="monospace" />
+                <EditText android:id="@+id/tok3" android:layout_width="0dp" android:layout_height="56dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="22sp" android:textStyle="bold" android:fontFamily="monospace" />
+                <EditText android:id="@+id/tok4" android:layout_width="0dp" android:layout_height="56dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="22sp" android:textStyle="bold" android:fontFamily="monospace" />
+                <EditText android:id="@+id/tok5" android:layout_width="0dp" android:layout_height="56dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="22sp" android:textStyle="bold" android:fontFamily="monospace" />
+                <EditText android:id="@+id/tok6" android:layout_width="0dp" android:layout_height="56dp" android:layout_weight="1" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="22sp" android:textStyle="bold" android:fontFamily="monospace" />
+            </LinearLayout>
         </LinearLayout>
 
-        <!-- Pair User ID OTP Boxes -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:letterSpacing="0.08"
-            android:text="PAIR USER ID"
-            android:textColor="#475569"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
+        <!-- Step 2: Pair User ID OTP Boxes -->
         <LinearLayout
+            android:id="@+id/stepUserContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="center"
-            android:orientation="horizontal">
+            android:layout_marginTop="28dp"
+            android:orientation="vertical"
+            android:visibility="gone">
 
-            <EditText android:id="@+id/uid1" android:layout_width="0dp" android:layout_height="54dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="6" android:textColor="#0F172A" android:textSize="20sp" android:textStyle="bold" android:fontFamily="monospace" />
-            <EditText android:id="@+id/uid2" android:layout_width="0dp" android:layout_height="54dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="20sp" android:textStyle="bold" android:fontFamily="monospace" />
-            <EditText android:id="@+id/uid3" android:layout_width="0dp" android:layout_height="54dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="20sp" android:textStyle="bold" android:fontFamily="monospace" />
-            <EditText android:id="@+id/uid4" android:layout_width="0dp" android:layout_height="54dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="20sp" android:textStyle="bold" android:fontFamily="monospace" />
-            <EditText android:id="@+id/uid5" android:layout_width="0dp" android:layout_height="54dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="20sp" android:textStyle="bold" android:fontFamily="monospace" />
-            <EditText android:id="@+id/uid6" android:layout_width="0dp" android:layout_height="54dp" android:layout_weight="1" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="20sp" android:textStyle="bold" android:fontFamily="monospace" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:letterSpacing="0.1"
+                android:text="PAIR USER ID"
+                android:textColor="#475569"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <EditText android:id="@+id/uid1" android:layout_width="0dp" android:layout_height="56dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="6" android:textColor="#0F172A" android:textSize="22sp" android:textStyle="bold" android:fontFamily="monospace" />
+                <EditText android:id="@+id/uid2" android:layout_width="0dp" android:layout_height="56dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="22sp" android:textStyle="bold" android:fontFamily="monospace" />
+                <EditText android:id="@+id/uid3" android:layout_width="0dp" android:layout_height="56dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="22sp" android:textStyle="bold" android:fontFamily="monospace" />
+                <EditText android:id="@+id/uid4" android:layout_width="0dp" android:layout_height="56dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="22sp" android:textStyle="bold" android:fontFamily="monospace" />
+                <EditText android:id="@+id/uid5" android:layout_width="0dp" android:layout_height="56dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="22sp" android:textStyle="bold" android:fontFamily="monospace" />
+                <EditText android:id="@+id/uid6" android:layout_width="0dp" android:layout_height="56dp" android:layout_weight="1" android:background="@drawable/bg_otp_box" android:gravity="center" android:inputType="number" android:maxLength="1" android:textColor="#0F172A" android:textSize="22sp" android:textStyle="bold" android:fontFamily="monospace" />
+            </LinearLayout>
         </LinearLayout>
 
         <TextView
@@ -102,39 +121,37 @@
             android:visibility="gone" />
 
         <Button
-            android:id="@+id/connectButton"
+            android:id="@+id/primaryActionButton"
             android:layout_width="match_parent"
             android:layout_height="52dp"
             android:layout_marginTop="24dp"
             android:background="@drawable/bg_btn_primary"
-            android:text="Connect"
+            android:text="Next"
             android:textAllCaps="false"
             android:textColor="#FFFFFF"
             android:textSize="15sp"
             android:textStyle="bold" />
 
-        <LinearLayout
-            android:layout_width="match_parent"
+        <TextView
+            android:id="@+id/backStepLink"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:padding="6dp"
+            android:text="Back to Pair Token"
+            android:textColor="#64748B"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/connectAdminLink"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
-            android:layout_marginBottom="18dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" android:background="#E2E8F0" />
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingStart="12dp" android:paddingEnd="12dp" android:text="OR" android:textColor="#94A3B8" android:textSize="12sp" android:textStyle="bold" />
-            <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" android:background="#E2E8F0" />
-        </LinearLayout>
-
-        <Button
-            android:id="@+id/connectAdminButton"
-            android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:background="@drawable/bg_btn_admin"
+            android:padding="8dp"
             android:text="Connect to Admin"
-            android:textAllCaps="false"
-            android:textColor="#047857"
-            android:textSize="15sp"
+            android:textColor="#059669"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
     </LinearLayout>
