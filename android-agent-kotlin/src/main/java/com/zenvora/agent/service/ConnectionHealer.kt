@@ -16,15 +16,23 @@ import com.zenvora.agent.AgentPrefs
  */
 object ConnectionHealer {
     private const val TAG = "ConnectionHealer"
+    @Volatile private var lastHealAt = 0L
 
     fun heal(context: Context, reason: String = "pulse") {
         val app = context.applicationContext
         if (!AgentPrefs.isPaired(app)) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if ((reason == "pulse" || reason == "job" || reason == "workmanager") && now - lastHealAt < 15_000L) {
+            return
+        }
+        lastHealAt = now
         AgentPrefs.setEnabled(app, true)
         Log.i(TAG, "heal reason=$reason online=${isOnline(app)} batteryExempt=${isBatteryExempt(app)}")
         KeepAlive.startService(app)
         SessionPinger.requestFlush(app)
-        KeepAlive.schedule(app)
+        if (reason != "job") {
+            KeepAlive.schedule(app)
+        }
         KeepAliveWorker.schedule(app)
         scheduleWatchdog(app)
     }

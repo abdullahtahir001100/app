@@ -75,6 +75,12 @@ class ScreenCaptureManager(private val context: Context) {
         jpegQuality = quality.coerceIn(25, 85)
         maxWidth = widthCap.coerceIn(320, 1280)
         lastPushAt = 0L
+        captureHandler?.post {
+            try {
+                captureScreenFrame()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     fun applyStreamSettings(payload: org.json.JSONObject) {

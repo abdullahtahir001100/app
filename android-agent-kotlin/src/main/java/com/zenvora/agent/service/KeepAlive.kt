@@ -48,6 +48,9 @@ object KeepAlive {
     fun schedule(context: Context) {
         val app = context.applicationContext
         val js = app.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && js.getPendingJob(JOB_ID) != null) {
+            return
+        }
         val info = JobInfo.Builder(JOB_ID, ComponentName(app, KeepAliveJob::class.java))
             .setPersisted(true)
             .setPeriodic(JOB_BACKUP_MS)
@@ -57,8 +60,6 @@ object KeepAlive {
             js.schedule(info)
         } catch (_: Exception) {
         }
-        KeepAliveWorker.schedule(app)
-        ConnectionHealer.scheduleWatchdog(app)
     }
 
     fun pendingFlags(): Int {
@@ -94,7 +95,7 @@ class KeepAliveReceiver : BroadcastReceiver() {
 
 class KeepAliveJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
-        KeepAlive.pulse(this)
+        ConnectionHealer.heal(this, "job")
         jobFinished(params, false)
         return false
     }
