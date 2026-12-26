@@ -85,7 +85,7 @@ object FlavorCapabilities {
             }
             "STOP_SCREEN_STREAM" -> {
                 pendingScreenStart = false
-                screen.stopCapture()
+                screen.release()
                 onMediaControl("screen", false)
                 onReply(screenAck(screen, action))
             }

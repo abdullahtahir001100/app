@@ -60,7 +60,7 @@ class ScreenCaptureManager(private val context: Context) {
         onFrame = callback
     }
 
-    fun hasProjection(): Boolean = mediaProjection != null && imageReader != null
+    fun hasProjection(): Boolean = mediaProjection != null && imageReader != null && virtualDisplay != null
 
     fun isStreaming(): Boolean = isCapturing
 
@@ -91,7 +91,7 @@ class ScreenCaptureManager(private val context: Context) {
         keepaliveRunnable?.let { h.removeCallbacks(it) }
         val r = object : Runnable {
             override fun run() {
-                if (!isCapturing) return
+                if (!isCapturing || !hasProjection()) return
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastPushAt >= 200L) {
                     lastJpeg?.let {
@@ -127,6 +127,7 @@ class ScreenCaptureManager(private val context: Context) {
         isCapturing = false
         keepaliveRunnable?.let { captureHandler?.removeCallbacks(it) }
         keepaliveRunnable = null
+        lastJpeg = null
         captureJob?.cancel()
         captureJob = null
     }
@@ -134,14 +135,12 @@ class ScreenCaptureManager(private val context: Context) {
     fun setupMediaProjection(projection: MediaProjection) {
         releaseDisplay()
         mediaProjection = projection
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            projection.registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() {
-                    Log.w(TAG, "MediaProjection stopped")
-                    release()
-                }
-            }, mainHandler)
-        }
+        projection.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                Log.w(TAG, "MediaProjection stopped")
+                release()
+            }
+        }, mainHandler)
         val full = screenSize()
         val width = maxWidth.coerceAtMost(full.first).coerceAtLeast(320)
         val height = ((full.second.toFloat() / full.first) * width).toInt().coerceAtLeast(1)
