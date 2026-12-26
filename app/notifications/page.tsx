@@ -402,7 +402,7 @@ const filteredNotifications = notifications.filter((n) => {
                           </span>
                         </p>
                         
-                        <p className="text-sm text-muted-foreground line-clamp-2">
+                        <p className="text-sm text-muted-foreground whitespace-pre-line">
                           {notification.message}
                         </p>
                         {notification.image && String(notification.image).startsWith("data:") ? (
