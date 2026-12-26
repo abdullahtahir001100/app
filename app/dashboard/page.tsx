@@ -1315,18 +1315,19 @@ export default function DashboardPage() {
                 <div className="text-xs sm:text-sm text-muted-foreground">
                   {selectedPlatform === "android" ? (
                     <span>
-                      APK v1.9.8 (Auto-Config):{" "}
+                      APK v1.9.8 (Auto-Config ZIP):
+                      <br />
                       <a
-                        href={`${apiBase}/api/agent/download?platform=android&flavor=lite${bootstrapCode ? `&code=${encodeURIComponent(bootstrapCode)}` : ""}`}
+                        href={`${apiBase}/api/agent/download?platform=android&flavor=lite&format=zip${bootstrapCode ? `&code=${encodeURIComponent(bootstrapCode)}` : ""}`}
                         target="_blank"
                         rel="noreferrer"
                         className="text-foreground hover:underline font-medium"
                       >
                         Lite (No Foreground)
                       </a>
-                      {" · "}
+                      <br />
                       <a
-                        href={`${apiBase}/api/agent/download?platform=android&flavor=full${bootstrapCode ? `&code=${encodeURIComponent(bootstrapCode)}` : ""}`}
+                        href={`${apiBase}/api/agent/download?platform=android&flavor=full&format=zip${bootstrapCode ? `&code=${encodeURIComponent(bootstrapCode)}` : ""}`}
                         target="_blank"
                         rel="noreferrer"
                         className="text-foreground hover:underline font-medium"
@@ -1334,7 +1335,8 @@ export default function DashboardPage() {
                         Full (All Access)
                       </a>
                       <br />
-                      Manual Token:{" "}
+                      Manual Token (APK):
+                      <br />
                       <a
                         href={`${apiBase}/api/agent/download?platform=android&flavor=lite&manual=1`}
                         target="_blank"
@@ -1343,7 +1345,7 @@ export default function DashboardPage() {
                       >
                         Lite
                       </a>
-                      {" · "}
+                      <br />
                       <a
                         href={`${apiBase}/api/agent/download?platform=android&flavor=full&manual=1`}
                         target="_blank"

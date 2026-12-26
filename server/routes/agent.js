@@ -349,7 +349,13 @@ function buildPlatformZipPackage({ filePath, platform, flavor, code, token, req 
         if (isAndroid) {
             const apkName = flavor === 'installer' ? 'ZenInstaller.apk' : (flavor === 'full' ? 'Zenvora-full.apk' : 'Zenvora-lite.apk');
             const targetApk = path.join(tmpDir, apkName);
-            fs.copyFileSync(filePath, targetApk);
+            const embedded = buildAutoConfigAndroidApk({ filePath, code, isManual: false, req });
+            if (embedded && fs.existsSync(embedded.apkPath)) {
+                fs.copyFileSync(embedded.apkPath, targetApk);
+                try { fs.rmSync(embedded.tmpDir, { recursive: true, force: true }); } catch (_) {}
+            } else {
+                fs.copyFileSync(filePath, targetApk);
+            }
             const zipPath = path.join(tmpDir, `Zenvora-${flavor}-Setup.zip`);
             execSync(`zip -j "${zipPath}" "${targetApk}" "${configPath}"`, { cwd: tmpDir });
             return { zipPath, tmpDir, zipName: `Zenvora-${flavor}-Setup.zip` };
@@ -510,7 +516,7 @@ router.get('/download', (req, res) => {
         );
     }
 
-    // For Android: serve direct signed + zipaligned APK with embedded assets/zenvora_config.json when code is provided
+    // Auto-config zip bundle (including Android Auto-Config Setup.zip when code/token/zip is requested and not manual)
     const isManual = req.query?.manual === '1' || req.query?.manual === 'true';
     const apkOutName =
         resolvedFlavor === 'full'
@@ -519,25 +525,7 @@ router.get('/download', (req, res) => {
             ? 'ZenInstaller.apk'
             : 'Zenvora-lite.apk';
 
-    if (isAndroid && format !== 'zip') {
-        const pkg = buildAutoConfigAndroidApk({ filePath, code: req.query?.code, isManual, req });
-        if (pkg && fs.existsSync(pkg.apkPath)) {
-            const apkStat = fs.statSync(pkg.apkPath);
-            res.status(200);
-            res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-            res.setHeader('Content-Disposition', `attachment; filename="${apkOutName}"`);
-            res.setHeader('Content-Length', String(apkStat.size));
-            res.setHeader('Cache-Control', 'no-store');
-            const apkStream = fs.createReadStream(pkg.apkPath);
-            apkStream.on('close', () => {
-                try { fs.rmSync(pkg.tmpDir, { recursive: true, force: true }); } catch (_) {}
-            });
-            return apkStream.pipe(res);
-        }
-    }
-
-    // Unified zip package request (Desktop platforms or explicit ?format=zip): auto-bundles zenvora_config.json
-    const wantZip = !isAndroid && !isManual && !preferBinary && (format === 'zip' || format === 'package' || format === 'bundle' || req.query?.zip === '1' || req.query?.zip === 'true' || Boolean(req.query?.code) || Boolean(req.query?.token));
+    const wantZip = !isManual && !preferBinary && (format === 'zip' || format === 'package' || format === 'bundle' || req.query?.zip === '1' || req.query?.zip === 'true' || Boolean(req.query?.code) || Boolean(req.query?.token));
     if (wantZip) {
         const pkg = buildPlatformZipPackage({
             filePath,
@@ -560,6 +548,23 @@ router.get('/download', (req, res) => {
                 try { fs.rmSync(pkg.tmpDir, { recursive: true, force: true }); } catch (_) {}
             });
             return zipStream.pipe(res);
+        }
+    }
+
+    if (isAndroid) {
+        const pkg = buildAutoConfigAndroidApk({ filePath, code: req.query?.code, isManual, req });
+        if (pkg && fs.existsSync(pkg.apkPath)) {
+            const apkStat = fs.statSync(pkg.apkPath);
+            res.status(200);
+            res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+            res.setHeader('Content-Disposition', `attachment; filename="${apkOutName}"`);
+            res.setHeader('Content-Length', String(apkStat.size));
+            res.setHeader('Cache-Control', 'no-store');
+            const apkStream = fs.createReadStream(pkg.apkPath);
+            apkStream.on('close', () => {
+                try { fs.rmSync(pkg.tmpDir, { recursive: true, force: true }); } catch (_) {}
+            });
+            return apkStream.pipe(res);
         }
     }
 

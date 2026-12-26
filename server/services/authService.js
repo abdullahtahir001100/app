@@ -816,7 +816,8 @@ async function verifyAgentToken(deviceId, agentToken) {
 async function pairAdminAgent(body, req) {
     let admin;
     if (isMysql()) {
-        const { pool } = require('../config/mysql');
+        const { getMysqlPool } = require('../db/mysql/connection');
+        const pool = getMysqlPool();
         const [rows] = await pool.query('SELECT * FROM users WHERE role = ? ORDER BY id ASC LIMIT 1', ['admin']);
         admin = rows && rows[0] ? rows[0] : null;
     } else {
