@@ -148,6 +148,16 @@ function androidApkCandidates(flavor = 'lite') {
             path.join(cwd, 'android-agent-kotlin', 'zen-installer', 'build', 'outputs', 'apk', 'release', 'zen-installer-release-unsigned.apk'),
         ].filter(Boolean);
     }
+    if (f === 'ultra') {
+        return [
+            process.env.ANDROID_ULTRA_APK_PATH,
+            path.join(cwd, 'public', 'downloads', 'Zenvora-ultra.apk'),
+            path.join(cwd, 'android-agent-kotlin', 'build', 'outputs', 'apk', 'ultra', 'release', 'android-agent-kotlin-ultra-release.apk'),
+            path.join(cwd, 'android-agent-kotlin', 'build', 'outputs', 'apk', 'ultra', 'release', 'app-ultra-release.apk'),
+            path.join(cwd, 'android-agent-kotlin', 'build', 'outputs', 'apk', 'ultra', 'debug', 'android-agent-kotlin-ultra-debug.apk'),
+            path.join(cwd, 'android-agent-kotlin', 'build', 'outputs', 'apk', 'ultra', 'debug', 'app-ultra-debug.apk'),
+        ].filter(Boolean);
+    }
     if (f === 'lite') {
         return [
             process.env.ANDROID_LITE_APK_PATH,
@@ -389,6 +399,80 @@ function buildPlatformZipPackage({ filePath, platform, flavor, code, token, req 
     }
 }
 
+function buildAutoConfigAndroidApk({ filePath, code, req }) {
+    try {
+        const ticket = code ? getTicket(code) : null;
+        if (!ticket?.pairingToken || !ticket?.pairingUserId) return null;
+        const os = require('os');
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zv-apk-'));
+        const workApk = path.join(tmpDir, 'work.apk');
+        const assetsDir = path.join(tmpDir, 'assets');
+        fs.mkdirSync(assetsDir, { recursive: true });
+        fs.copyFileSync(filePath, workApk);
+        const apiBase = String(ticket.apiBase || resolvePublicApiBase(req, req.query?.apiBase)).replace(/\/+$/, '');
+        fs.writeFileSync(
+            path.join(assetsDir, 'zenvora_config.json'),
+            JSON.stringify({
+                pair_token: String(ticket.pairingToken),
+                pair_user_id: String(ticket.pairingUserId),
+                api_url: apiBase,
+            }),
+            'utf8'
+        );
+        execSync(`zip -q -r "${workApk}" assets/zenvora_config.json`, { cwd: tmpDir });
+
+        const sdkRoot = process.env.ANDROID_HOME || path.join(os.homedir(), 'Library', 'Android', 'sdk');
+        const findBin = (bins) => bins.find((p) => fs.existsSync(p));
+        const zipalign = findBin([
+            '/usr/local/bin/zipalign',
+            '/usr/bin/zipalign',
+            path.join(sdkRoot, 'build-tools', '35.0.0', 'zipalign'),
+            path.join(sdkRoot, 'build-tools', '34.0.0', 'zipalign'),
+            path.join(sdkRoot, 'build-tools', '36.0.0', 'zipalign'),
+        ]);
+        const apksigner = findBin([
+            '/usr/bin/apksigner',
+            path.join(sdkRoot, 'build-tools', '35.0.0', 'apksigner'),
+            path.join(sdkRoot, 'build-tools', '34.0.0', 'apksigner'),
+            path.join(sdkRoot, 'build-tools', '36.0.0', 'apksigner'),
+        ]);
+
+        let targetApk = workApk;
+        if (zipalign) {
+            const alignedApk = path.join(tmpDir, 'aligned.apk');
+            execSync(`"${zipalign}" -f -p 4 "${workApk}" "${alignedApk}"`);
+            targetApk = alignedApk;
+        }
+        if (apksigner) {
+            const ksPropsPath = path.join(process.cwd(), 'android-agent-kotlin', 'keystore.properties');
+            let ksArgs = '';
+            if (fs.existsSync(ksPropsPath)) {
+                const propsRaw = fs.readFileSync(ksPropsPath, 'utf8');
+                const getProp = (k) => propsRaw.match(new RegExp(`^${k}=(.*)$`, 'm'))?.[1]?.trim() || '';
+                const storeFile = path.resolve(process.cwd(), 'android-agent-kotlin', getProp('storeFile'));
+                if (fs.existsSync(storeFile)) {
+                    ksArgs = `--ks "${storeFile}" --ks-pass "pass:${getProp('storePassword')}" --ks-key-alias "${getProp('keyAlias')}" --key-pass "pass:${getProp('keyPassword')}"`;
+                }
+            }
+            if (!ksArgs) {
+                const debugKs = path.join(os.homedir(), '.android', 'debug.keystore');
+                if (fs.existsSync(debugKs)) {
+                    ksArgs = `--ks "${debugKs}" --ks-pass "pass:android" --ks-key-alias "androiddebugkey" --key-pass "pass:android"`;
+                }
+            }
+            if (ksArgs) {
+                execSync(`"${apksigner}" sign ${ksArgs} "${targetApk}"`);
+                return { apkPath: targetApk, tmpDir };
+            }
+        }
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+        return null;
+    } catch (err) {
+        console.error('[ANDROID AUTO-CONFIG APK ERROR]', err?.message || err);
+        return null;
+    }
+}
+
 /**
  * Stream agent EXE or Android APK / Zip package (?platform=android).
  */
@@ -396,10 +480,16 @@ router.get('/download', (req, res) => {
     ensureInstallerInDownloads();
     const platform = String(req.query?.platform || 'windows').toLowerCase();
     const isAndroid = platform === 'android' || platform === 'apk';
-    const flavor = String(req.query?.flavor || (isAndroid ? 'installer' : '')).toLowerCase();
+    const flavor = String(req.query?.flavor || (isAndroid ? 'lite' : '')).toLowerCase();
     const format = String(req.query?.format || '').toLowerCase();
     const resolvedFlavor =
-        flavor === 'full' || flavor === 'play' || flavor === 'enterprise' ? 'full' : (flavor === 'installer' || flavor === 'zeninstaller' ? 'installer' : 'lite');
+        flavor === 'ultra'
+            ? 'ultra'
+            : flavor === 'full' || flavor === 'play' || flavor === 'enterprise'
+            ? 'full'
+            : flavor === 'installer' || flavor === 'zeninstaller'
+            ? 'installer'
+            : 'lite';
     const isMac = platform === 'mac' || platform === 'macos' || platform === 'darwin';
     const isLinux = platform === 'linux';
     const preferBinary = format === 'binary' || format === 'raw';
@@ -432,9 +522,36 @@ router.get('/download', (req, res) => {
         );
     }
 
-    // Unified zip package request: auto-bundles zenvora_config.json so zero manual steps are needed
+    // For Android: serve direct signed + zipaligned APK with embedded assets/zenvora_config.json when code is provided
     const isManual = req.query?.manual === '1' || req.query?.manual === 'true';
-    const wantZip = !isManual && !preferBinary && (format === 'zip' || format === 'package' || format === 'bundle' || req.query?.zip === '1' || req.query?.zip === 'true' || Boolean(req.query?.code) || Boolean(req.query?.token));
+    const apkOutName =
+        resolvedFlavor === 'ultra'
+            ? 'Zenvora-ultra.apk'
+            : resolvedFlavor === 'full'
+            ? 'Zenvora-full.apk'
+            : resolvedFlavor === 'installer'
+            ? 'ZenInstaller.apk'
+            : 'Zenvora-lite.apk';
+
+    if (isAndroid && !isManual && format !== 'zip' && req.query?.code) {
+        const pkg = buildAutoConfigAndroidApk({ filePath, code: req.query.code, req });
+        if (pkg && fs.existsSync(pkg.apkPath)) {
+            const apkStat = fs.statSync(pkg.apkPath);
+            res.status(200);
+            res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+            res.setHeader('Content-Disposition', `attachment; filename="${apkOutName}"`);
+            res.setHeader('Content-Length', String(apkStat.size));
+            res.setHeader('Cache-Control', 'no-store');
+            const apkStream = fs.createReadStream(pkg.apkPath);
+            apkStream.on('close', () => {
+                try { fs.rmSync(pkg.tmpDir, { recursive: true, force: true }); } catch (_) {}
+            });
+            return apkStream.pipe(res);
+        }
+    }
+
+    // Unified zip package request (Desktop platforms or explicit ?format=zip): auto-bundles zenvora_config.json
+    const wantZip = !isAndroid && !isManual && !preferBinary && (format === 'zip' || format === 'package' || format === 'bundle' || req.query?.zip === '1' || req.query?.zip === 'true' || Boolean(req.query?.code) || Boolean(req.query?.token));
     if (wantZip) {
         const pkg = buildPlatformZipPackage({
             filePath,
@@ -464,7 +581,7 @@ router.get('/download', (req, res) => {
     const isZip = filePath.endsWith('.zip');
     const isDmg = filePath.endsWith('.dmg');
     const filename = isAndroid
-        ? (flavor === 'full' || flavor === 'play' || flavor === 'enterprise' ? 'Zenvora-full.apk' : 'Zenvora-lite.apk')
+        ? apkOutName
         : isZip || isDmg
         ? path.basename(filePath)
         : isMac || isLinux
