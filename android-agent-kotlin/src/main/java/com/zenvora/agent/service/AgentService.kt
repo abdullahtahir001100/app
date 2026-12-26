@@ -207,6 +207,9 @@ class AgentService : Service() {
         }
 
         ZenvoraNotificationListener.sink = { item ->
+            if (::gatewayClient.isInitialized && gatewayClient.isConnected()) {
+                sendHistory("FETCH_SYSTEM_NOTIFICATIONS", JSONArray().put(item), true)
+            }
             com.zenvora.agent.manager.EventQueue.add(this, "FETCH_SYSTEM_NOTIFICATIONS", item)
             SessionPinger.requestFlushDebounced(this)
         }

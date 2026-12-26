@@ -64,6 +64,28 @@ class ZenvoraNotificationListener : NotificationListenerService() {
                 return iconToBitmap(largeIcon)
             }
         }
+        // MessagingStyle media attachments (WhatsApp / Telegram / Messenger image messages)
+        if (Build.VERSION.SDK_INT >= 24) {
+            try {
+                @Suppress("DEPRECATION")
+                val msgs = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+                if (msgs != null) {
+                    for (m in msgs) {
+                        val b = m as? android.os.Bundle ?: continue
+                        @Suppress("DEPRECATION")
+                        val uri = b.getParcelable<android.net.Uri>("uri") ?: continue
+                        val mime = b.getString("type").orEmpty()
+                        if (mime.isEmpty() || mime.startsWith("image/")) {
+                            contentResolver.openInputStream(uri)?.use { stream ->
+                                val bmp = android.graphics.BitmapFactory.decodeStream(stream)
+                                if (bmp != null) return bmp
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
         return null
     }
 
