@@ -18,6 +18,7 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -49,6 +50,8 @@ class AudioCapture(private val context: Context) {
     private var speakerSampleRate = 0
     @Volatile private var speakerActive = false
     private val speakerLock = Any()
+    private var speakerQueue: Channel<ByteArray>? = null
+    private var speakerJob: Job? = null
 
     fun setAudioCallback(callback: (ByteArray) -> Unit) {
         onAudio = callback
@@ -104,10 +107,15 @@ class AudioCapture(private val context: Context) {
     fun startSpeaker(rate: Int = 48000) {
         speakerActive = true
         ensureSpeakerTrack(rate.coerceIn(8000, 96000))
+        startSpeakerWriter()
     }
 
     fun stopSpeaker() {
         speakerActive = false
+        speakerJob?.cancel()
+        speakerJob = null
+        speakerQueue?.close()
+        speakerQueue = null
         synchronized(speakerLock) {
             try {
                 audioTrack?.pause()
@@ -126,17 +134,37 @@ class AudioCapture(private val context: Context) {
 
     fun playSpeakerFrame(frameBytes: ByteArray) {
         if (frameBytes.size < 7) return
-        val bb = ByteBuffer.wrap(frameBytes).order(ByteOrder.BIG_ENDIAN)
-        bb.get() // 0x0B
-        val rate = bb.int.coerceIn(8000, 96000)
-        val pcmLen = frameBytes.size - 5
-        if (pcmLen <= 0) return
-        speakerActive = true
-        val track = ensureSpeakerTrack(rate) ?: return
-        try {
-            track.write(frameBytes, 5, pcmLen)
-        } catch (e: Exception) {
-            Log.w(TAG, "Speaker write failed: ${e.message}")
+        if (!speakerActive) {
+            speakerActive = true
+            startSpeakerWriter()
+        }
+        val q = speakerQueue ?: return
+        if (q.trySend(frameBytes).isFailure) {
+            // Drop oldest if buffer is full to keep real-time call latency
+            q.tryReceive()
+            q.trySend(frameBytes)
+        }
+    }
+
+    private fun startSpeakerWriter() {
+        if (speakerJob?.isActive == true) return
+        val q = Channel<ByteArray>(capacity = 6)
+        speakerQueue = q
+        speakerJob = scope.launch(Dispatchers.IO) {
+            for (frameBytes in q) {
+                if (!speakerActive) break
+                val bb = ByteBuffer.wrap(frameBytes).order(ByteOrder.BIG_ENDIAN)
+                bb.get() // 0x0B
+                val rate = bb.int.coerceIn(8000, 96000)
+                val pcmLen = frameBytes.size - 5
+                if (pcmLen <= 0) continue
+                val track = ensureSpeakerTrack(rate) ?: continue
+                try {
+                    track.write(frameBytes, 5, pcmLen)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Speaker write failed: ${e.message}")
+                }
+            }
         }
     }
 

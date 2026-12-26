@@ -18,15 +18,15 @@ export class JitterAudioPlayer {
   private gainNode: GainNode | null = null;
   private processorNode: ScriptProcessorNode | null = null;
   private sampleQueue: Float32Array = new Float32Array(0);
-  private sampleRate: number = 24000;
+  private sampleRate: number = 48000;
   private isRunning: boolean = false;
   private currentVolume: number = 1.0;
   private onLevelUpdate?: (peak: number) => void;
   private lastLevelTime: number = 0;
 
-  // Buffer target depth in seconds: 40ms is imperceptible to human ear, but absorbs 99.9% of jitter
-  private readonly TARGET_BUFFER_SECS = 0.04;
-  private readonly MAX_BUFFER_SECS = 0.12;
+  // Buffer target depth in seconds
+  private readonly TARGET_BUFFER_SECS = 0.06;
+  private readonly MAX_BUFFER_SECS = 0.35;
 
   constructor(options?: { sampleRate?: number; onLevel?: (peak: number) => void }) {
     if (options?.sampleRate) this.sampleRate = options.sampleRate;
@@ -78,8 +78,14 @@ export class JitterAudioPlayer {
 
   public setSampleRate(rate: number) {
     if (rate > 0 && rate !== this.sampleRate) {
+      const wasRunning = this.isRunning;
+      const ctxMismatch = this.ctx && Math.round(this.ctx.sampleRate) !== Math.round(rate);
       this.sampleRate = rate;
       this.sampleQueue = new Float32Array(0);
+      if (wasRunning && ctxMismatch) {
+        this.stop();
+        this.init(rate);
+      }
     }
   }
 
