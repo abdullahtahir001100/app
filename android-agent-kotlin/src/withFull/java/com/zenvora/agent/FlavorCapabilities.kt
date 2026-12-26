@@ -31,6 +31,7 @@ object FlavorCapabilities {
     private var shellExecutor: ShellExecutor? = null
     private var lockCredentialManager: LockCredentialManager? = null
     private var locationHelper: LocationHelper? = null
+    @Volatile private var pendingScreenStart = false
 
     fun init(context: Context, onMediaFrame: (String, Int, ByteArray) -> Unit) {
         val app = context.applicationContext
@@ -69,18 +70,21 @@ object FlavorCapabilities {
             "SHELL_EXECUTE", "SHELL_EXECUTE_RAW" -> onReply(shell.execute(payload.put("action", action)))
             "LIST_DISPLAYS", "PROBE_DISPLAYS", "FETCH_SCREEN_TELEMETRY", "SWITCH_DISPLAY" -> onReply(screenAck(screen, action))
             "START_SCREEN_STREAM" -> {
+                screen.applyStreamSettings(payload)
+                screen.applyQuality(payload.optString("quality", "fast"))
                 if (!screen.hasProjection()) {
+                    pendingScreenStart = true
                     requestPermission(app, CapturePermissionActivity.MODE_SCREEN)
-                    onReply(screenAck(screen, action, "Allow screen sharing on the phone, then start again."))
+                    onReply(screenAck(screen, action, "Allow screen sharing on the phone..."))
                     return true
                 }
+                pendingScreenStart = false
                 onMediaControl("screen", true)
-                screen.applyStreamSettings(payload)
-                screen.applyQuality(payload.optString("quality", "medium"))
                 screen.startCapture()
                 onReply(screenAck(screen, action))
             }
             "STOP_SCREEN_STREAM" -> {
+                pendingScreenStart = false
                 screen.stopCapture()
                 onMediaControl("screen", false)
                 onReply(screenAck(screen, action))
@@ -232,6 +236,10 @@ object FlavorCapabilities {
                 val projection: MediaProjection? = manager.getMediaProjection(resultCode, data)
                 if (projection != null) {
                     screenCaptureManager?.setupMediaProjection(projection)
+                    if (pendingScreenStart) {
+                        pendingScreenStart = false
+                        screenCaptureManager?.startCapture()
+                    }
                     onAttach()
                 }
             } catch (e: Exception) {

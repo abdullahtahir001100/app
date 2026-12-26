@@ -37,7 +37,7 @@ class MediaClient(
     private val scope = CoroutineScope(Dispatchers.IO + Job())
     private val seq = AtomicLong(0)
     private val authed = AtomicBoolean(false)
-    private val sending = AtomicBoolean(false)
+    private val connecting = AtomicBoolean(false)
     private var webSocket: WebSocket? = null
     private var shouldReconnect = true
     private var heartbeatJob: Job? = null
@@ -51,10 +51,11 @@ class MediaClient(
 
     fun ensureConnected() {
         shouldReconnect = true
-        if (!authed.get()) openSocket()
+        if (!authed.get() && !connecting.get()) openSocket()
     }
 
     private fun openSocket() {
+        if (!connecting.compareAndSet(false, true)) return
         try {
             webSocket?.cancel()
         } catch (_: Exception) {
@@ -80,6 +81,7 @@ class MediaClient(
                 val frame = ZVProtocol.parseFrame(bytes.toByteArray()) ?: return
                 when (frame.msgType) {
                     ZVProtocol.MSG_AUTH_OK -> {
+                        connecting.set(false)
                         authed.set(true)
                         startHeartbeat()
                         latestFrame?.let { flush(it) }
@@ -88,6 +90,7 @@ class MediaClient(
                     ZVProtocol.MSG_AUTH_FAIL -> {
                         Log.e(TAG, "AUTH_FAIL ($channel)")
                         shouldReconnect = false
+                        connecting.set(false)
                         authed.set(false)
                     }
                     ZVProtocol.MSG_HEARTBEAT -> {
@@ -153,6 +156,7 @@ class MediaClient(
     }
 
     private fun markDown() {
+        connecting.set(false)
         authed.set(false)
     }
 
@@ -167,7 +171,7 @@ class MediaClient(
                     seq.incrementAndGet()
                 )
                 try {
-                    webSocket?.send(ByteString.of(*frame))
+                    webSocket?.send(frame.toByteString())
                 } catch (_: Exception) {
                     markDown()
                     scheduleReconnect()

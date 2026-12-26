@@ -100,6 +100,7 @@ class AgentService : Service() {
                 onMediaLive = {
                     screenLive = true
                     updateMediaForeground()
+                    if (::screenMedia.isInitialized) screenMedia.connect()
                 },
                 onAttach = {
                     if (::commandHandler.isInitialized) commandHandler.handleAction("LIST_DISPLAYS", JSONObject())
