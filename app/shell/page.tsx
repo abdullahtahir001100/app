@@ -149,9 +149,15 @@ export default function ShellPage() {
   const [selectedSuggestIdx, setSelectedSuggestIdx] = useState(0);
   const [dismissedForLine, setDismissedForLine] = useState(false);
 
-  const { isConnected, devices, dispatch, resolveTarget, subscribe } = useGateway();
+  const { isConnected, devices, dispatch, resolveTarget, subscribe, ensureConnected } = useGateway();
+  const isConnectedRef = useRef(isConnected);
+  isConnectedRef.current = isConnected;
   const devicesRef = useRef(devices);
   devicesRef.current = devices;
+
+  useEffect(() => {
+    ensureConnected();
+  }, [ensureConnected]);
   const selectedDeviceOption = devices.find((d) => d.value === selectedDevice);
   const isWindowsTarget = selectedDeviceOption?.platform === "windows";
 
@@ -448,7 +454,7 @@ export default function ShellPage() {
       resizeObserver.observe(termContainerRef.current);
       term.focus();
 
-      if (selectedDeviceRef.current && isConnected) {
+      if (selectedDeviceRef.current && isConnectedRef.current) {
         startPtySession(selectedDeviceRef.current);
       }
     })();
