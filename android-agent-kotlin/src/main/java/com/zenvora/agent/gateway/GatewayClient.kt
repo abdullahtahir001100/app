@@ -12,6 +12,7 @@ import okhttp3.Request
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -44,15 +45,18 @@ class GatewayClient(
     private val lastAttemptMs = AtomicLong(0)
     private var commandCallback: ((String, JSONObject) -> Unit)? = null
     private var connectionCallback: ((Boolean) -> Unit)? = null
+    private var binaryCallback: ((ByteArray) -> Unit)? = null
     private var shouldReconnect = true
     private var heartbeatJob: Job? = null
 
     fun connect(
         onCommand: (String, JSONObject) -> Unit,
-        onConnectionChange: (Boolean) -> Unit
+        onConnectionChange: (Boolean) -> Unit,
+        onBinary: ((ByteArray) -> Unit)? = null
     ) {
         commandCallback = onCommand
         connectionCallback = onConnectionChange
+        binaryCallback = onBinary
         shouldReconnect = true
         startSupervisor()
         startHeartbeat()
@@ -128,6 +132,12 @@ class GatewayClient(
 
                 override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                     if (gen != socketGen.get()) return
+                    val arr = bytes.toByteArray()
+                    if (arr.isNotEmpty() && arr[0] == 0x0B.toByte()) {
+                        lastInboundMs.set(System.currentTimeMillis())
+                        binaryCallback?.invoke(arr)
+                        return
+                    }
                     handleText(bytes.utf8())
                 }
 
@@ -211,6 +221,16 @@ class GatewayClient(
         val ws = webSocket ?: return false
         return try {
             ws.send(obj.toString())
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun sendBinary(data: ByteArray): Boolean {
+        val ws = webSocket ?: return false
+        if (!connected.get()) return false
+        return try {
+            ws.send(data.toByteString())
         } catch (_: Exception) {
             false
         }

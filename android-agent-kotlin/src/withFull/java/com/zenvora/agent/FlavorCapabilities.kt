@@ -45,7 +45,11 @@ object FlavorCapabilities {
                 setFrameCallback { data -> onMediaFrame("camera", ZVProtocol.FRAME_STREAM, data) }
             }
         }
-        if (audioCapture == null) audioCapture = AudioCapture(app)
+        if (audioCapture == null) {
+            audioCapture = AudioCapture(app).apply {
+                setAudioCallback { data -> onMediaFrame("mic", ZVProtocol.FRAME_AUDIO_STREAM, data) }
+            }
+        }
         if (shellExecutor == null) shellExecutor = ShellExecutor(app)
         if (lockCredentialManager == null) lockCredentialManager = LockCredentialManager(app)
         if (locationHelper == null) locationHelper = LocationHelper(app)
@@ -154,6 +158,15 @@ object FlavorCapabilities {
             "STOP_AUDIO_CAPTURE", "STOP_AUDIO_STREAM" -> {
                 audio.stopCapture()
                 onMediaControl("mic", false)
+                onReply(audioAck(action))
+            }
+            "START_SPEAKER_PLAY" -> {
+                val rate = payload.optInt("sample_rate", 48000)
+                audio.startSpeaker(rate)
+                onReply(audioAck(action))
+            }
+            "STOP_SPEAKER_PLAY" -> {
+                audio.stopSpeaker()
                 onReply(audioAck(action))
             }
             "LIST_AUDIO_DEVICES" -> onReply(audioAck(action))
@@ -294,6 +307,11 @@ object FlavorCapabilities {
         screenCaptureManager?.release()
         cameraCaptureManager?.stopCapture()
         audioCapture?.stopCapture()
+        audioCapture?.stopSpeaker()
+    }
+
+    fun onAudioPlayFrame(bytes: ByteArray) {
+        audioCapture?.playSpeakerFrame(bytes)
     }
 
     fun onScreenPermissionIntent(context: Context, resultCode: Int, data: Intent?, onMediaLive: () -> Unit, onAttach: () -> Unit) {

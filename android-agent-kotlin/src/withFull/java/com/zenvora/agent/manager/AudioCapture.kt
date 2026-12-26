@@ -3,17 +3,21 @@ package com.zenvora.agent.manager
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * Microphone capture after the user grants RECORD_AUDIO in the app UI.
@@ -28,11 +32,17 @@ class AudioCapture(private val context: Context) {
     private var onAudio: ((ByteArray) -> Unit)? = null
 
     private val sampleRate = 44100
-    private val bufferSize = AudioRecord.getMinBufferSize(
+    private val minBuf = AudioRecord.getMinBufferSize(
         sampleRate,
         AudioFormat.CHANNEL_IN_MONO,
         AudioFormat.ENCODING_PCM_16BIT
-    )
+    ).coerceAtLeast(4096)
+    private val readChunkSize = 4096 // ~46ms @ 44.1kHz mono 16-bit
+
+    private var audioTrack: AudioTrack? = null
+    private var speakerSampleRate = 0
+    @Volatile private var speakerActive = false
+    private val speakerLock = Any()
 
     fun setAudioCallback(callback: (ByteArray) -> Unit) {
         onAudio = callback
@@ -48,7 +58,7 @@ class AudioCapture(private val context: Context) {
         }
 
         isRecording = true
-        recordingJob = scope.launch {
+        recordingJob = scope.launch(Dispatchers.IO) {
             try {
                 initializeAudioRecord()
                 captureAudio()
@@ -62,8 +72,102 @@ class AudioCapture(private val context: Context) {
     fun stopCapture() {
         isRecording = false
         recordingJob?.cancel()
+        try {
+            audioRecord?.stop()
+        } catch (_: Exception) {
+        }
         audioRecord?.release()
         audioRecord = null
+    }
+
+    fun startSpeaker(rate: Int = 48000) {
+        speakerActive = true
+        ensureSpeakerTrack(rate.coerceIn(8000, 96000))
+    }
+
+    fun stopSpeaker() {
+        speakerActive = false
+        synchronized(speakerLock) {
+            try {
+                audioTrack?.pause()
+                audioTrack?.flush()
+                audioTrack?.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                audioTrack?.release()
+            } catch (_: Exception) {
+            }
+            audioTrack = null
+            speakerSampleRate = 0
+        }
+    }
+
+    fun playSpeakerFrame(frameBytes: ByteArray) {
+        if (frameBytes.size < 7) return
+        val bb = ByteBuffer.wrap(frameBytes).order(ByteOrder.BIG_ENDIAN)
+        bb.get() // 0x0B
+        val rate = bb.int.coerceIn(8000, 96000)
+        val pcmLen = frameBytes.size - 5
+        if (pcmLen <= 0) return
+        speakerActive = true
+        val track = ensureSpeakerTrack(rate) ?: return
+        try {
+            track.write(frameBytes, 5, pcmLen)
+        } catch (e: Exception) {
+            Log.w(TAG, "Speaker write failed: ${e.message}")
+        }
+    }
+
+    private fun ensureSpeakerTrack(rate: Int): AudioTrack? {
+        synchronized(speakerLock) {
+            if (audioTrack != null && speakerSampleRate == rate) {
+                return audioTrack
+            }
+            try {
+                audioTrack?.stop()
+                audioTrack?.release()
+            } catch (_: Exception) {
+            }
+            val minOut = AudioTrack.getMinBufferSize(
+                rate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(4096)
+            val track = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(rate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(minOut * 2)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+            } else {
+                @Suppress("DEPRECATION")
+                AudioTrack(
+                    AudioManager.STREAM_MUSIC,
+                    rate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minOut * 2,
+                    AudioTrack.MODE_STREAM
+                )
+            }
+            track.play()
+            audioTrack = track
+            speakerSampleRate = rate
+            return track
+        }
     }
 
     private fun initializeAudioRecord() {
@@ -73,7 +177,7 @@ class AudioCapture(private val context: Context) {
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
-                bufferSize
+                minBuf * 2
             )
             audioRecord?.startRecording()
         } catch (e: SecurityException) {
@@ -81,21 +185,24 @@ class AudioCapture(private val context: Context) {
         }
     }
 
-    private suspend fun captureAudio() {
-        val audioData = ByteArray(bufferSize)
+    private fun captureAudio() {
+        val audioData = ByteArray(readChunkSize)
         while (isRecording) {
-            withContext(Dispatchers.IO) {
-                try {
-                    val bytesRead = audioRecord?.read(audioData, 0, audioData.size) ?: 0
-                    if (bytesRead > 0) {
-                        onAudio?.invoke(audioData.copyOf(bytesRead))
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Read error: ${e.message}")
+            try {
+                val bytesRead = audioRecord?.read(audioData, 0, audioData.size) ?: 0
+                if (bytesRead > 0) {
+                    // Format: [4-byte BE sampleRate][PCM16 LE bytes] (FlavorCapabilities prepends 0x0A)
+                    val out = ByteArray(4 + bytesRead)
+                    out[0] = ((sampleRate ushr 24) and 0xff).toByte()
+                    out[1] = ((sampleRate ushr 16) and 0xff).toByte()
+                    out[2] = ((sampleRate ushr 8) and 0xff).toByte()
+                    out[3] = (sampleRate and 0xff).toByte()
+                    System.arraycopy(audioData, 0, out, 4, bytesRead)
+                    onAudio?.invoke(out)
                 }
-                Unit
+            } catch (e: Exception) {
+                Log.e(TAG, "Read error: ${e.message}")
             }
-            delay(100)
         }
     }
 }

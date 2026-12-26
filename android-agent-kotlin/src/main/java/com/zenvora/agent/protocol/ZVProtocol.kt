@@ -36,6 +36,8 @@ object ZVProtocol {
     const val FRAME_SCREEN_STREAM = 0x04
     const val FRAME_SCREEN_SNAPSHOT = 0x05
     const val FRAME_FILE_BINARY = 0x06
+    const val FRAME_AUDIO_STREAM = 0x0A
+    const val FRAME_AUDIO_PLAY = 0x0B
 
     fun wrapMediaPayload(kind: Int, jpeg: ByteArray): ByteArray {
         val out = ByteArray(1 + jpeg.size)

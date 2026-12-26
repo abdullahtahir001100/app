@@ -66,6 +66,7 @@ object FlavorCapabilities {
     }
 
     fun stopAll() {}
+    fun onAudioPlayFrame(bytes: ByteArray) {}
     fun onScreenPermissionIntent(context: Context, resultCode: Int, data: Intent?, onMediaLive: () -> Unit, onAttach: () -> Unit) {}
     fun startLocation(context: Context) {}
     fun stopLocation() {}

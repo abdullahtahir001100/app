@@ -180,7 +180,11 @@ class AgentService : Service() {
         }
         commandHandler.setMediaCallback { channel, kind, jpeg ->
             val wrapped = ZVProtocol.wrapMediaPayload(kind, jpeg)
-            if (channel == "camera") cameraMedia.sendFrame(wrapped) else screenMedia.sendFrame(wrapped)
+            when (channel) {
+                "camera" -> cameraMedia.sendFrame(wrapped)
+                "mic" -> gatewayClient.sendBinary(wrapped)
+                else -> screenMedia.sendFrame(wrapped)
+            }
         }
         commandHandler.setAckCallback { ack ->
             gatewayClient.sendJson(ack)
@@ -238,7 +242,8 @@ class AgentService : Service() {
                         if (::controlClient.isInitialized) controlClient.ensureConnected()
                     }
                 }
-            }
+            },
+            onBinary = { bytes -> FlavorCapabilities.onAudioPlayFrame(bytes) }
         )
         controlClient.connect { frame -> commandHandler.handleFrame(frame) }
     }
