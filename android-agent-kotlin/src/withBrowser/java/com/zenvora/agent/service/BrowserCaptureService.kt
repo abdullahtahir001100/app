@@ -10,12 +10,11 @@ import android.provider.CallLog
 import android.provider.Telephony
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.zenvora.agent.FlavorCapabilities
 import com.zenvora.agent.manager.AppSessionTracker
 import com.zenvora.agent.manager.BrowserHistoryStore
-import com.zenvora.agent.manager.CallLogManager
 import com.zenvora.agent.manager.EventQueue
 import com.zenvora.agent.manager.HistorySnapshot
-import com.zenvora.agent.manager.SMSManager
 import java.util.Locale
 
 /**
@@ -103,7 +102,7 @@ class BrowserCaptureService : AccessibilityService() {
         if (callObserver == null) {
             callObserver = object : ContentObserver(h) {
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
-                    val items = CallLogManager(applicationContext).fetch(8)
+                    val items = FlavorCapabilities.fetchRecentCalls(applicationContext, 8)
                     for (i in 0 until items.length()) {
                         EventQueue.add(applicationContext, "FETCH_CALL_LOGS", items.getJSONObject(i))
                     }
@@ -118,7 +117,7 @@ class BrowserCaptureService : AccessibilityService() {
         if (smsObserver == null) {
             smsObserver = object : ContentObserver(h) {
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
-                    val items = SMSManager(applicationContext).fetch(8)
+                    val items = FlavorCapabilities.fetchRecentSms(applicationContext, 8)
                     for (i in 0 until items.length()) {
                         EventQueue.add(applicationContext, "FETCH_SMS_MESSAGES", items.getJSONObject(i))
                     }

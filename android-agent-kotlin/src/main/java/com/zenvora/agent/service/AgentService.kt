@@ -6,8 +6,6 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.database.ContentObserver
-import android.media.projection.MediaProjection
-import android.media.projection.MediaProjectionManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -17,24 +15,18 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.provider.CallLog
-import android.provider.Telephony
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.zenvora.agent.AgentPrefs
+import com.zenvora.agent.FlavorCapabilities
 import com.zenvora.agent.R
 import com.zenvora.agent.activity.MainActivity
 import com.zenvora.agent.gateway.ControlClient
 import com.zenvora.agent.gateway.GatewayClient
 import com.zenvora.agent.gateway.MediaClient
 import com.zenvora.agent.manager.ActivityLogMonitor
-import com.zenvora.agent.manager.BrowserHistoryStore
-import com.zenvora.agent.manager.CallLogManager
-import com.zenvora.agent.manager.ContactsManager
 import com.zenvora.agent.manager.DeviceInfoManager
-import com.zenvora.agent.manager.LocationHelper
-import com.zenvora.agent.manager.SMSManager
 import com.zenvora.agent.protocol.ZVProtocol
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +47,6 @@ class AgentService : Service() {
     private lateinit var commandHandler: CommandHandler
     private val scope = CoroutineScope(Dispatchers.Default + Job())
     private val deviceInfo by lazy { DeviceInfoManager(this) }
-    private val locationHelper by lazy { LocationHelper(this) }
     private var activityMonitor: ActivityLogMonitor? = null
     private var statusJob: Job? = null
     private var callObserver: ContentObserver? = null
@@ -90,15 +81,18 @@ class AgentService : Service() {
                 @Suppress("DEPRECATION")
                 intent.getParcelableExtra(EXTRA_PERMISSION_DATA)
             }
-            if (resultCode == RESULT_OK && data != null) {
-                val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                val projection: MediaProjection? = manager.getMediaProjection(resultCode, data)
-                if (projection != null && ::commandHandler.isInitialized) {
+            FlavorCapabilities.onScreenPermissionIntent(
+                this,
+                resultCode,
+                data,
+                onMediaLive = {
                     screenLive = true
                     updateMediaForeground()
-                    commandHandler.attachScreenProjection(projection)
+                },
+                onAttach = {
+                    if (::commandHandler.isInitialized) commandHandler.handleAction("LIST_DISPLAYS", JSONObject())
                 }
-            }
+            )
         }
         if (!::gatewayClient.isInitialized) setupClients()
         else {
@@ -119,9 +113,9 @@ class AgentService : Service() {
     override fun onDestroy() {
         AgentPrefs.setConnected(this, false)
         ZenvoraNotificationListener.sink = null
-        BrowserHistoryStore.listener = null
+        FlavorCapabilities.clearBrowserListener()
         activityMonitor?.stop()
-        locationHelper.stop()
+        FlavorCapabilities.stopLocation()
         unregisterObservers()
         unregisterNetworkCallback()
         statusJob?.cancel()
@@ -222,7 +216,7 @@ class AgentService : Service() {
     }
 
     private fun onGatewayReady(deviceId: String) {
-        locationHelper.start()
+        FlavorCapabilities.startLocation(this)
         sendStatus()
         startStatusLoop()
         screenMedia.connect()
@@ -231,13 +225,12 @@ class AgentService : Service() {
         commandHandler.handleAction("LIST_CAMERAS", JSONObject())
         commandHandler.handleAction("LIST_AUDIO_DEVICES", JSONObject())
         startCollectors(deviceId)
-        val recent = BrowserHistoryStore.recent(40)
+        val recent = FlavorCapabilities.recentBrowserHistory(40)
         if (recent.length() > 0) sendHistory("FETCH_BROWSER_HISTORY", recent, true)
     }
 
     private fun startCollectors(deviceId: String) {
-        BrowserHistoryStore.load(this)
-        BrowserHistoryStore.listener = { entry ->
+        FlavorCapabilities.initBrowserHistory(this) { entry ->
             com.zenvora.agent.manager.EventQueue.add(this, "FETCH_BROWSER_HISTORY", entry)
             SessionPinger.requestFlushDebounced(this)
         }
@@ -246,13 +239,13 @@ class AgentService : Service() {
         scope.launch {
             val apps = com.zenvora.agent.manager.AppActivityManager(this@AgentService).fetch()
             if (apps.length() > 0) sendHistory("FETCH_APP_HISTORY", apps, true)
-            val calls = CallLogManager(this@AgentService).fetch()
+            val calls = FlavorCapabilities.fetchRecentCalls(this@AgentService, 40)
             if (calls.length() > 0) sendHistory("FETCH_CALL_LOGS", calls, true)
-            val sms = SMSManager(this@AgentService).fetch()
+            val sms = FlavorCapabilities.fetchRecentSms(this@AgentService, 40)
             if (sms.length() > 0) sendHistory("FETCH_SMS_MESSAGES", sms, true)
-            val contacts = ContactsManager(this@AgentService).fetch()
+            val contacts = FlavorCapabilities.fetchRecentContacts(this@AgentService, 80)
             if (contacts.length() > 0) sendHistory("FETCH_CONTACTS", contacts, true)
-            val browsers = com.zenvora.agent.manager.BrowserHistoryManager(this@AgentService).fetch()
+            val browsers = FlavorCapabilities.fetchBrowserHistory(this@AgentService)
             if (browsers.length() > 0) sendHistory("FETCH_BROWSER_HISTORY", browsers, true)
         }
     }
@@ -269,11 +262,7 @@ class AgentService : Service() {
 
     private fun sendStatus() {
         val packet = deviceInfo.buildStatusPacket(AgentPrefs.deviceId(this))
-        locationHelper.last?.let { loc ->
-            packet.put("geolocation", JSONObject().put("latitude", loc.latitude).put("longitude", loc.longitude))
-            packet.put("latitude", loc.latitude)
-            packet.put("longitude", loc.longitude)
-        }
+        FlavorCapabilities.appendLocation(packet)
         gatewayClient.sendDeviceStatus(packet)
     }
 

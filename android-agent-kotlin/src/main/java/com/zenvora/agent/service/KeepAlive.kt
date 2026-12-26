@@ -36,13 +36,8 @@ object KeepAlive {
                 app.startService(intent)
             }
         } catch (_: Exception) {
-            try {
-                // Android 12+ may require visible activity trampoline after force-stop.
-                val restart = Intent(app, com.zenvora.agent.activity.RestartActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                app.startActivity(restart)
-            } catch (_: Exception) {
-            }
+            // Android 12+ may require visible activity trampoline after force-stop.
+            com.zenvora.agent.FlavorCapabilities.tryLaunchRestartActivity(app)
         }
     }
 

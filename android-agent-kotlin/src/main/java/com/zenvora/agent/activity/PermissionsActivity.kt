@@ -21,8 +21,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.zenvora.agent.AgentPrefs
 import com.zenvora.agent.BuildConfig
+import com.zenvora.agent.FlavorCapabilities
 import com.zenvora.agent.R
-import com.zenvora.agent.admin.ZenvoraDeviceAdminReceiver
 import com.zenvora.agent.service.AgentService
 import com.zenvora.agent.service.ConnectionHealer
 import com.zenvora.agent.service.KeepAlive
@@ -216,20 +216,7 @@ class PermissionsActivity : ComponentActivity() {
     }
 
     private fun requestDeviceAdmin() {
-        val dpm = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
-        val component = ComponentName(this, ZenvoraDeviceAdminReceiver::class.java)
-        if (dpm.isAdminActive(component)) return
-        try {
-            startActivity(
-                Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
-                    .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, component)
-                    .putExtra(
-                        DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                        getString(R.string.device_admin_desc)
-                    )
-            )
-        } catch (_: Exception) {
-        }
+        FlavorCapabilities.requestDeviceAdmin(this, getString(R.string.device_admin_desc))
     }
 
     private fun launchScreenCapture() {

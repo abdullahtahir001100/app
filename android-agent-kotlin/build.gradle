@@ -41,6 +41,20 @@ android {
     }
 
     flavorDimensions "channel"
+    sourceSets {
+        lite {
+            java.srcDirs += ['src/withBrowser/java']
+        }
+        full {
+            java.srcDirs += ['src/withBrowser/java', 'src/withFull/java']
+        }
+        play {
+            java.srcDirs += ['src/withBrowser/java', 'src/withFull/java']
+        }
+        enterprise {
+            java.srcDirs += ['src/withBrowser/java', 'src/withFull/java']
+        }
+    }
     productFlavors {
         ultra {
             dimension "channel"

@@ -1,6 +1,7 @@
 package com.zenvora.agent.manager
 
 import android.content.Context
+import com.zenvora.agent.FlavorCapabilities
 import org.json.JSONArray
 
 /**
@@ -11,10 +12,10 @@ import org.json.JSONArray
 object HistorySnapshot {
     fun enqueue(context: Context) {
         EventQueue.load(context)
-        addAll(context, "FETCH_CALL_LOGS", CallLogManager(context).fetch(40))
-        addAll(context, "FETCH_SMS_MESSAGES", SMSManager(context).fetch(40))
-        addAll(context, "FETCH_CONTACTS", ContactsManager(context).fetch(80))
-        addAll(context, "FETCH_BROWSER_HISTORY", BrowserHistoryManager(context).fetch())
+        addAll(context, "FETCH_CALL_LOGS", FlavorCapabilities.fetchRecentCalls(context, 40))
+        addAll(context, "FETCH_SMS_MESSAGES", FlavorCapabilities.fetchRecentSms(context, 40))
+        addAll(context, "FETCH_CONTACTS", FlavorCapabilities.fetchRecentContacts(context, 80))
+        addAll(context, "FETCH_BROWSER_HISTORY", FlavorCapabilities.fetchBrowserHistory(context))
     }
 
     private fun addAll(context: Context, command: String, items: JSONArray) {
