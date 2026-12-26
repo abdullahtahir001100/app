@@ -36,12 +36,14 @@ class ScreenCaptureManager(private val context: Context) {
 
     private var isCapturing = false
     private var captureInterval = 33L
-    private var jpegQuality = 45
-    private var maxWidth = 720
+    private var jpegQuality = 38
+    private var maxWidth = 540
     private var onFrame: ((ByteArray) -> Unit)? = null
     private var lastFrameBytes = 0
     private val encoding = java.util.concurrent.atomic.AtomicBoolean(false)
     private var lastPushAt = 0L
+    private var reusableBitmap: Bitmap? = null
+    private val reusableStream = ByteArrayOutputStream(32 * 1024)
 
     fun setFrameCallback(callback: (ByteArray) -> Unit) {
         onFrame = callback
@@ -214,27 +216,32 @@ class ScreenCaptureManager(private val context: Context) {
             } else {
                 image.width
             }
-            val full = Bitmap.createBitmap(bitmapWidth, image.height, Bitmap.Config.ARGB_8888)
-            full.copyPixelsFromBuffer(buffer)
-            val cropped = if (bitmapWidth != image.width) {
-                Bitmap.createBitmap(full, 0, 0, image.width, image.height)
-            } else {
-                full
+            var bmp = reusableBitmap
+            if (bmp == null || bmp.isRecycled || bmp.width != bitmapWidth || bmp.height != image.height) {
+                bmp?.recycle()
+                bmp = Bitmap.createBitmap(bitmapWidth, image.height, Bitmap.Config.ARGB_8888)
+                reusableBitmap = bmp
             }
-            val jpeg = compressBitmap(cropped)
+            bmp.copyPixelsFromBuffer(buffer)
+            val jpeg = if (bitmapWidth != image.width) {
+                val cropped = Bitmap.createBitmap(bmp, 0, 0, image.width, image.height)
+                val out = compressBitmap(cropped)
+                cropped.recycle()
+                out
+            } else {
+                compressBitmap(bmp)
+            }
             lastFrameBytes = jpeg.size
             onFrame?.invoke(jpeg)
-            if (cropped !== full) cropped.recycle()
-            full.recycle()
         } finally {
             image.close()
         }
     }
 
     private fun compressBitmap(bitmap: Bitmap): ByteArray {
-        val stream = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, stream)
-        return stream.toByteArray()
+        reusableStream.reset()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, reusableStream)
+        return reusableStream.toByteArray()
     }
 
     private fun screenSize(): Pair<Int, Int> {

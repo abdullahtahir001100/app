@@ -134,6 +134,8 @@ class MediaClient(
     private fun flush(payload: ByteArray) {
         val ws = webSocket ?: return
         if (!authed.get()) return
+        // Drop stale frames if socket send buffer already has >192KB queued (prevents multi-second lag on slow links).
+        if (ws.queueSize() > 192L * 1024L) return
         val frame = ZVProtocol.encodeFrame(
             ZVProtocol.MSG_MEDIA_FRAME,
             seq.incrementAndGet(),
