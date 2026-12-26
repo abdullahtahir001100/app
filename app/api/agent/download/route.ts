@@ -26,14 +26,6 @@ function windowsCandidates(): string[] {
 
 function androidCandidates(flavor: string): string[] {
   const cwd = process.cwd();
-  if (flavor === "ultra") {
-    return [
-      process.env.ANDROID_ULTRA_APK_PATH,
-      path.join(cwd, "public", "downloads", "Zenvora-ultra.apk"),
-      path.join(cwd, "android-agent-kotlin", "build", "outputs", "apk", "ultra", "release", "android-agent-kotlin-ultra-release.apk"),
-      path.join(cwd, "android-agent-kotlin", "build", "outputs", "apk", "ultra", "release", "app-ultra-release.apk"),
-    ].filter(Boolean) as string[];
-  }
   if (flavor === "lite") {
     return [
       process.env.ANDROID_LITE_APK_PATH,
@@ -101,9 +93,7 @@ export async function GET(req: NextRequest) {
   const manual = req.nextUrl.searchParams.get("manual") === "1";
 
   const flavor =
-    flavorRaw === "ultra" || flavorRaw === "installer"
-      ? "ultra"
-      : flavorRaw === "full" || flavorRaw === "play" || flavorRaw === "enterprise"
+    flavorRaw === "full" || flavorRaw === "play" || flavorRaw === "enterprise"
       ? "full"
       : "lite";
 
@@ -227,9 +217,7 @@ export async function GET(req: NextRequest) {
   const isZip = filePath.endsWith(".zip");
   const isDmg = filePath.endsWith(".dmg");
   const filename = isAndroid
-    ? flavor === "ultra"
-      ? "Zenvora-ultra.apk"
-      : flavor === "lite"
+    ? flavor === "lite"
       ? "Zenvora-lite.apk"
       : "Zenvora-full.apk"
     : isZip || isDmg

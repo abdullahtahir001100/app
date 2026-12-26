@@ -1317,30 +1317,12 @@ export default function DashboardPage() {
                     <span>
                       APK v1.9.8:{" "}
                       <a
-                        href={`${apiBase}/api/agent/download?platform=android&flavor=ultra${bootstrapCode ? `&code=${encodeURIComponent(bootstrapCode)}` : ""}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-foreground hover:underline font-medium"
-                      >
-                        Ultra Minimal
-                      </a>
-                      {" ("}
-                      <a
-                        href={`${apiBase}/api/agent/download?platform=android&flavor=ultra&manual=1`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="hover:underline"
-                      >
-                        Token
-                      </a>
-                      {") · "}
-                      <a
                         href={`${apiBase}/api/agent/download?platform=android&flavor=lite${bootstrapCode ? `&code=${encodeURIComponent(bootstrapCode)}` : ""}`}
                         target="_blank"
                         rel="noreferrer"
                         className="text-foreground hover:underline font-medium"
                       >
-                        Lite
+                        Lite (No Foreground)
                       </a>
                       {" ("}
                       <a
@@ -1358,7 +1340,7 @@ export default function DashboardPage() {
                         rel="noreferrer"
                         className="text-foreground hover:underline font-medium"
                       >
-                        Full ADB
+                        Full (All Access)
                       </a>
                       {" ("}
                       <a

@@ -65,9 +65,7 @@ class PermissionsActivity : ComponentActivity() {
             add(PermRow("Screen Capture", "PROJECT_MEDIA", null, "screen"))
         }
         add(PermRow("Notification listener", "BIND_NOTIFICATION_LISTENER", null, "listener"))
-        if (BuildConfig.DISTRIBUTION_CHANNEL != "ultra") {
-            add(PermRow("Browser history", "ACCESSIBILITY", null, "accessibility"))
-        }
+        add(PermRow("Browser history", "ACCESSIBILITY", null, "accessibility"))
         add(PermRow("App activity", "PACKAGE_USAGE_STATS", null, "usage"))
         // Full-only: SMS / calls / contacts / device admin
         if (!BuildConfig.LITE_SIDELOAD) {

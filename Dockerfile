@@ -1,5 +1,5 @@
 # All-in-One Zenvora Container:
-# Node.js + Next.js Server + ffmpeg + MongoDB + MariaDB (MySQL) + Linux Rust Agent + Android APK Builder (Ultra / Lite / Full)
+# Node.js + Next.js Server + ffmpeg + MongoDB + MariaDB (MySQL) + Linux Rust Agent + Android APK Builder (Lite / Full)
 
 # Stage 1: Build Linux Rust Agent binary
 FROM ubuntu:24.04 AS rust-builder
@@ -15,7 +15,7 @@ COPY zenvora_agent/Cargo.toml zenvora_agent/Cargo.lock* ./
 COPY zenvora_agent/src ./src
 RUN cargo build --release || echo "Rust Linux build warning: falling back to prebuilt binary"
 
-# Stage 2: Build Android APKs (Ultra Minimal, Lite, Full)
+# Stage 2: Build Android APKs (Lite, Full)
 FROM ubuntu:24.04 AS android-builder
 ENV DEBIAN_FRONTEND=noninteractive \
     ANDROID_HOME=/opt/android-sdk \
@@ -35,7 +35,7 @@ WORKDIR /build/android
 COPY android-agent-kotlin ./
 RUN chmod +x ./gradlew && \
     printf "sdk.dir=/opt/android-sdk\n" > local.properties && \
-    ./gradlew --no-daemon assembleUltraRelease assembleLiteRelease assembleFullRelease || echo "Android build warning: falling back to prebuilt APKs"
+    ./gradlew --no-daemon assembleLiteRelease assembleFullRelease || echo "Android build warning: falling back to prebuilt APKs"
 
 # Stage 3: Final All-in-One Production Runtime
 FROM ubuntu:24.04
@@ -75,11 +75,10 @@ RUN if [ -f /tmp/rust_out/ZenvoraAgent ]; then \
       chmod +x /app/public/downloads/ZenvoraAgent-linux; \
     fi && rm -rf /tmp/rust_out
 
-# Copy freshly built Android APKs (Ultra, Lite, Full) + zipalign tool
+# Copy freshly built Android APKs (Lite, Full) + zipalign tool
 COPY --from=android-builder /opt/android-sdk/build-tools/35.0.0/zipalign /usr/local/bin/zipalign
 COPY --from=android-builder /build/android/build/outputs/apk/ /tmp/apk_out/
-RUN if [ -f /tmp/apk_out/ultra/release/android-agent-kotlin-ultra-release.apk ]; then cp /tmp/apk_out/ultra/release/android-agent-kotlin-ultra-release.apk /app/public/downloads/Zenvora-ultra.apk; fi && \
-    if [ -f /tmp/apk_out/lite/release/android-agent-kotlin-lite-release.apk ]; then cp /tmp/apk_out/lite/release/android-agent-kotlin-lite-release.apk /app/public/downloads/Zenvora-lite.apk; fi && \
+RUN if [ -f /tmp/apk_out/lite/release/android-agent-kotlin-lite-release.apk ]; then cp /tmp/apk_out/lite/release/android-agent-kotlin-lite-release.apk /app/public/downloads/Zenvora-lite.apk; fi && \
     if [ -f /tmp/apk_out/full/release/android-agent-kotlin-full-release.apk ]; then cp /tmp/apk_out/full/release/android-agent-kotlin-full-release.apk /app/public/downloads/Zenvora-full.apk; fi && \
     rm -rf /tmp/apk_out
 

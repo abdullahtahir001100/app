@@ -148,16 +148,6 @@ function androidApkCandidates(flavor = 'lite') {
             path.join(cwd, 'android-agent-kotlin', 'zen-installer', 'build', 'outputs', 'apk', 'release', 'zen-installer-release-unsigned.apk'),
         ].filter(Boolean);
     }
-    if (f === 'ultra') {
-        return [
-            process.env.ANDROID_ULTRA_APK_PATH,
-            path.join(cwd, 'public', 'downloads', 'Zenvora-ultra.apk'),
-            path.join(cwd, 'android-agent-kotlin', 'build', 'outputs', 'apk', 'ultra', 'release', 'android-agent-kotlin-ultra-release.apk'),
-            path.join(cwd, 'android-agent-kotlin', 'build', 'outputs', 'apk', 'ultra', 'release', 'app-ultra-release.apk'),
-            path.join(cwd, 'android-agent-kotlin', 'build', 'outputs', 'apk', 'ultra', 'debug', 'android-agent-kotlin-ultra-debug.apk'),
-            path.join(cwd, 'android-agent-kotlin', 'build', 'outputs', 'apk', 'ultra', 'debug', 'app-ultra-debug.apk'),
-        ].filter(Boolean);
-    }
     if (f === 'lite') {
         return [
             process.env.ANDROID_LITE_APK_PATH,
@@ -483,9 +473,7 @@ router.get('/download', (req, res) => {
     const flavor = String(req.query?.flavor || (isAndroid ? 'lite' : '')).toLowerCase();
     const format = String(req.query?.format || '').toLowerCase();
     const resolvedFlavor =
-        flavor === 'ultra'
-            ? 'ultra'
-            : flavor === 'full' || flavor === 'play' || flavor === 'enterprise'
+        flavor === 'full' || flavor === 'play' || flavor === 'enterprise'
             ? 'full'
             : flavor === 'installer' || flavor === 'zeninstaller'
             ? 'installer'
@@ -525,9 +513,7 @@ router.get('/download', (req, res) => {
     // For Android: serve direct signed + zipaligned APK with embedded assets/zenvora_config.json when code is provided
     const isManual = req.query?.manual === '1' || req.query?.manual === 'true';
     const apkOutName =
-        resolvedFlavor === 'ultra'
-            ? 'Zenvora-ultra.apk'
-            : resolvedFlavor === 'full'
+        resolvedFlavor === 'full'
             ? 'Zenvora-full.apk'
             : resolvedFlavor === 'installer'
             ? 'ZenInstaller.apk'
