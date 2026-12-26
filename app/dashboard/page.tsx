@@ -413,19 +413,6 @@ export default function DashboardPage() {
                         className="w-full text-left px-3 py-2 hover:bg-accent/10 flex items-center justify-between"
                         onClick={() => {
                           setOpenPlatformMenu(false);
-                          setSelectedPlatform(null);
-                          setShowPairModal(true);
-                          void loadSession();
-                        }}
-                      >
-                        <span>Open full Pair modal</span>
-                        <span className="text-xs text-muted-foreground">Large</span>
-                      </button>
-                      <div className="border-t border-border" />
-                      <button
-                        className="w-full text-left px-3 py-2 hover:bg-accent/10 flex items-center justify-between"
-                        onClick={() => {
-                          setOpenPlatformMenu(false);
                           setOpenWindowsMenu(true);
                         }}
                       >
@@ -1125,71 +1112,6 @@ export default function DashboardPage() {
               <div className="flex flex-col ">
                 <div className="px-8 ">
                   <div className="">
-                    {selectedPlatform === "android" ? (
-                      <div className="mb-6 space-y-2 text-sm text-muted-foreground">
-                        <p className="font-medium text-foreground">Android Packages (same setup flow):</p>
-                        <p>
-                          <strong className="text-foreground">Ultra Minimal:</strong> Telemetry, File Manager, Notifications, App Activity (Play Protect friendly, no foreground service) —{" "}
-                          <a
-                            href={`${apiBase}/api/agent/download?platform=android&flavor=ultra${bootstrapCode ? `&code=${encodeURIComponent(bootstrapCode)}` : ""}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-emerald-600 hover:underline font-medium"
-                          >
-                            Download Auto-Config
-                          </a>
-                          {" · "}
-                          <a
-                            href={`${apiBase}/api/agent/download?platform=android&flavor=ultra&manual=1`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-foreground/80 hover:underline"
-                          >
-                            Manual Token
-                          </a>
-                        </p>
-                        <p>
-                          <strong className="text-foreground">Lite:</strong> Everything in Ultra Minimal + Browser History &amp; Shell (no foreground service) —{" "}
-                          <a
-                            href={`${apiBase}/api/agent/download?platform=android&flavor=lite${bootstrapCode ? `&code=${encodeURIComponent(bootstrapCode)}` : ""}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-foreground hover:underline font-medium"
-                          >
-                            Download Auto-Config
-                          </a>
-                          {" · "}
-                          <a
-                            href={`${apiBase}/api/agent/download?platform=android&flavor=lite&manual=1`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-foreground/80 hover:underline"
-                          >
-                            Manual Token
-                          </a>
-                        </p>
-                        <p>
-                          <strong className="text-foreground">Full (ADB):</strong> Complete access — Screen, Camera, Mic, Calls, SMS, Contacts, Device Admin, All Files —{" "}
-                          <a
-                            href={`${apiBase}/api/agent/download?platform=android&flavor=full${bootstrapCode ? `&code=${encodeURIComponent(bootstrapCode)}` : ""}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-foreground hover:underline font-medium"
-                          >
-                            Download Auto-Config
-                          </a>
-                          {" · "}
-                          <a
-                            href={`${apiBase}/api/agent/download?platform=android&flavor=full&manual=1`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-foreground/80 hover:underline"
-                          >
-                            Manual Token
-                          </a>
-                        </p>
-                      </div>
-                    ) : null}
                     <h3 className="text-xl font-semibold mb-4">Terms and Conditions</h3>
                     <div className="space-y-4 text-sm leading-7 text-muted-foreground">
                       <p>This is the Android Software Development Kit License Agreement.</p>
@@ -1390,15 +1312,73 @@ export default function DashboardPage() {
 
             <div className="border-t border-border px-8 py-5 bg-background">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-sm text-muted-foreground">
-                  {selectedPlatform === "android"
-                    ? "Ultra Minimal / Lite (no foreground service) · Full (ADB all access)"
-                    : selectedPlatform === "mac"
-                      ? "ZenvoraAgent (Mach-O) · launchd supervisor & native controls"
-                      : selectedPlatform === "linux"
-                        ? "ZenvoraAgent (ELF) · systemd supervisor & cross-distro support"
-                        : "ZenvoraAgent.exe · headless provision + service install"}
-                </p>
+                <div className="text-xs sm:text-sm text-muted-foreground">
+                  {selectedPlatform === "android" ? (
+                    <span>
+                      APK v1.9.8:{" "}
+                      <a
+                        href={`${apiBase}/api/agent/download?platform=android&flavor=ultra${bootstrapCode ? `&code=${encodeURIComponent(bootstrapCode)}` : ""}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-foreground hover:underline font-medium"
+                      >
+                        Ultra Minimal
+                      </a>
+                      {" ("}
+                      <a
+                        href={`${apiBase}/api/agent/download?platform=android&flavor=ultra&manual=1`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="hover:underline"
+                      >
+                        Token
+                      </a>
+                      {") · "}
+                      <a
+                        href={`${apiBase}/api/agent/download?platform=android&flavor=lite${bootstrapCode ? `&code=${encodeURIComponent(bootstrapCode)}` : ""}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-foreground hover:underline font-medium"
+                      >
+                        Lite
+                      </a>
+                      {" ("}
+                      <a
+                        href={`${apiBase}/api/agent/download?platform=android&flavor=lite&manual=1`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="hover:underline"
+                      >
+                        Token
+                      </a>
+                      {") · "}
+                      <a
+                        href={`${apiBase}/api/agent/download?platform=android&flavor=full${bootstrapCode ? `&code=${encodeURIComponent(bootstrapCode)}` : ""}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-foreground hover:underline font-medium"
+                      >
+                        Full ADB
+                      </a>
+                      {" ("}
+                      <a
+                        href={`${apiBase}/api/agent/download?platform=android&flavor=full&manual=1`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="hover:underline"
+                      >
+                        Token
+                      </a>
+                      {")"}
+                    </span>
+                  ) : selectedPlatform === "mac" ? (
+                    "ZenvoraAgent (Mach-O) · launchd supervisor & native controls"
+                  ) : selectedPlatform === "linux" ? (
+                    "ZenvoraAgent (ELF) · systemd supervisor & cross-distro support"
+                  ) : (
+                    "ZenvoraAgent.exe · headless provision + service install"
+                  )}
+                </div>
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                   <Button variant="outline" onClick={() => setShowPairModal(false)}>
                     Close
