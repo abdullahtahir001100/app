@@ -26,6 +26,7 @@ class ActivityLogMonitor(
     private val scope = CoroutineScope(Dispatchers.Default + Job())
     private var job: Job? = null
     private var lastPackage = ""
+    private var lastOpenedAt = 0L
     private var lastEventAt = 0L
     private val appActivity = AppActivityManager(context)
     private val screenReceiver = object : BroadcastReceiver() {
@@ -59,7 +60,7 @@ class ActivityLogMonitor(
                     pollUsage()
                 } catch (_: Exception) {
                 }
-                delay(5_000)
+                delay(2_000)
             }
         }
     }
@@ -85,7 +86,28 @@ class ActivityLogMonitor(
             if (event.eventType != UsageEvents.Event.MOVE_TO_FOREGROUND) continue
             val pkg = event.packageName ?: continue
             if (pkg == context.packageName || pkg == lastPackage) continue
+            val prevPkg = lastPackage
+            val prevOpenedAt = lastOpenedAt
             lastPackage = pkg
+            lastOpenedAt = event.timeStamp
+            if (prevPkg.isNotBlank() && prevOpenedAt > 0L) {
+                val prevLabel = appLabel(prevPkg)
+                val prevBrowser = isBrowser(prevPkg)
+                val durSec = ((event.timeStamp - prevOpenedAt) / 1000L).coerceAtLeast(1L)
+                emit(
+                    action = "app_closed",
+                    category = if (prevBrowser) "browser" else "application",
+                    details = "$prevLabel (${durSec}s)",
+                    extra = JSONObject()
+                        .put("app", prevLabel)
+                        .put("appName", prevLabel)
+                        .put("process", prevPkg)
+                        .put("processName", prevPkg)
+                        .put("executablePath", prevPkg)
+                        .put("windowTitle", prevLabel)
+                        .put("duration", durSec)
+                )
+            }
             val label = appLabel(pkg)
             val browser = isBrowser(pkg)
             emit(

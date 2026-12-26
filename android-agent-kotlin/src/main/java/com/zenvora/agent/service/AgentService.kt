@@ -127,6 +127,7 @@ class AgentService : Service() {
         ZenvoraNotificationListener.sink = null
         FlavorCapabilities.clearBrowserListener()
         activityMonitor?.stop()
+        activityMonitor = null
         FlavorCapabilities.stopLocation()
         unregisterObservers()
         unregisterNetworkCallback()
@@ -208,6 +209,12 @@ class AgentService : Service() {
         ZenvoraNotificationListener.sink = { item ->
             com.zenvora.agent.manager.EventQueue.add(this, "FETCH_SYSTEM_NOTIFICATIONS", item)
             SessionPinger.requestFlushDebounced(this)
+        }
+
+        if (activityMonitor == null) {
+            activityMonitor = ActivityLogMonitor(this, deviceId) { packet ->
+                gatewayClient.sendJson(packet)
+            }.also { it.start() }
         }
 
         gatewayClient.connect(
