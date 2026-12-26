@@ -268,8 +268,8 @@ router.post('/agents', attachUser, async (req, res) => {
 });
 
 router.get('/session', attachUser, async (req, res) => {
-    const payload = await verifyUserToken(req.authToken || req.cookies?.[AUTH_COOKIE]);
-    if (!payload?.sub) {
+    const userId = req.user?.id;
+    if (!userId) {
         return res.status(401).json({
             success: false,
             authenticated: false,
@@ -280,12 +280,10 @@ router.get('/session', attachUser, async (req, res) => {
     }
 
     const user = isMysql()
-        ? await getMysqlAdapter().findUserById(payload.sub)
-        : await User.findById(payload.sub).lean();
-    const effectiveRole = (user?.role === 'admin' || req.user?.role === 'admin')
-        ? 'admin'
-        : (user?.role || req.user?.role || 'user');
-    const adminUnlocked = effectiveRole === 'admin' ? payload.adminUnlocked === true : false;
+        ? await getMysqlAdapter().findUserById(userId)
+        : await User.findById(userId).select('role avatarUrl pairingToken pairingUserId').lean();
+    const effectiveRole = req.user?.role || user?.role || 'user';
+    const adminUnlocked = effectiveRole === 'admin' ? req.user?.adminUnlocked === true : false;
     const pages = effectiveRole === 'admin'
         ? require('../models/Permission').defaultsForRole('admin')
         : (req.user?.pages || []);
@@ -295,12 +293,12 @@ router.get('/session', attachUser, async (req, res) => {
         authenticated: true,
         adminUnlocked,
         user: {
-            id: payload.sub,
-            email: payload.email,
-            name: payload.name,
+            id: userId,
+            email: req.user.email,
+            name: req.user.name,
             role: effectiveRole,
             pages,
-            avatarUrl: user?.avatarUrl || payload?.avatarUrl || null,
+            avatarUrl: user?.avatarUrl || null,
             pairingToken: user?.pairingToken || null,
             pairingUserId: user?.pairingUserId || null,
             adminUnlocked,

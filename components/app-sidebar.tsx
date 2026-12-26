@@ -137,6 +137,11 @@ function AppSidebarContent() {
         if (!active) return;
         const payload = await response.json().catch(() => ({}));
         if (response.ok && payload?.authenticated && payload?.user) {
+          try {
+            sessionStorage.setItem("zenvora_session_cache", JSON.stringify(payload));
+          } catch {
+            // ignore storage errors
+          }
           setUserProfile({
             name: payload.user.name || "User",
             email: payload.user.email || "",
@@ -364,6 +369,7 @@ function AppSidebarContent() {
       gatewayClient.setAuthEnabled(false);
       clearDeviceRegistryCache();
       gatewayClient.clearCachedDevices();
+      sessionStorage.removeItem("zenvora_session_cache");
       sessionStorage.removeItem("zenvora_camera_streaming");
       sessionStorage.removeItem("zenvora_screen_streaming");
     } catch {
@@ -375,7 +381,7 @@ function AppSidebarContent() {
   };
 
   const can = (page: string) => {
-    if (!userProfile) return page === "dashboard" || page === "devices" || page === "settings";
+    if (!userProfile) return true;
     if (userProfile.role === "admin") return true;
     if (!Array.isArray(userProfile.pages)) return false;
     if (userProfile.pages.includes(page)) return true;
@@ -635,7 +641,7 @@ function AppSidebarContent() {
             </div>
             <nav className="space-y-2">
               {coreMenuItems.map((item) => {
-                const isLocked = item.page && !can(item.page);
+                const isLocked = Boolean(userProfile && item.page && !can(item.page));
                 return (
                   <Link
                     key={item.href}
@@ -667,7 +673,7 @@ function AppSidebarContent() {
               </p>
               <nav className="space-y-2">
                 {premiumMenuItems.map((item) => {
-                  const isLocked = item.page && !can(item.page);
+                  const isLocked = Boolean(userProfile && item.page && !can(item.page));
                   return (
                     <Link
                       key={item.href}

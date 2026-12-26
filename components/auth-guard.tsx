@@ -1,10 +1,53 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { notFound, usePathname, useRouter } from "next/navigation";
 import { Skeleton } from "@/components/ui/skeleton";
 import { bindDeviceCacheUser, clearDeviceRegistryCache, gatewayClient } from "@/lib/gateway-client";
 import { usePageTelemetry } from "@/hooks/use-page-telemetry";
+
+const SESSION_CACHE_KEY = "zenvora_session_cache";
+
+type CachedSessionPayload = {
+  authenticated?: boolean;
+  adminUnlocked?: boolean;
+  user?: {
+    id?: string;
+    role?: string;
+    pages?: string[];
+    adminUnlocked?: boolean;
+  };
+};
+
+function readSessionCache(): CachedSessionPayload | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(SESSION_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedSessionPayload;
+    return parsed?.authenticated && parsed?.user ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionCache(payload: unknown): void {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.setItem(SESSION_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearSessionCache(): void {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.removeItem(SESSION_CACHE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const PUBLIC_PATHS = ["/", "/login", "/register", "/forgot-password", "/verify-otp"];
 
@@ -71,6 +114,41 @@ export function AuthGuard({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [authorized, setAuthorized] = useState(false);
   const [forbidden, setForbidden] = useState(false);
+  const authorizedRef = useRef(false);
+  authorizedRef.current = authorized;
+
+  useLayoutEffect(() => {
+    if (isPublicPath(pathname)) {
+      gatewayClient.setAuthEnabled(false);
+      setAuthorized(true);
+      setForbidden(false);
+      setReady(true);
+      return;
+    }
+
+    const cached = readSessionCache();
+    if (cached?.user) {
+      const userId = cached.user.id ? String(cached.user.id) : null;
+      const role = cached.user.role;
+      const adminUnlocked =
+        role !== "admin" || cached.user.adminUnlocked === true || cached.adminUnlocked === true;
+      if (role !== "admin" || adminUnlocked) {
+        bindDeviceCacheUser(userId);
+        gatewayClient.setAuthEnabled(true);
+        gatewayClient.bindUser(userId);
+        gatewayClient.ensureConnected();
+        const pageKey = pathToPageKey(pathname);
+        if (pageKey === "admin" && role !== "admin") {
+          setAuthorized(false);
+          setForbidden(true);
+        } else {
+          setForbidden(false);
+          setAuthorized(true);
+        }
+        setReady(true);
+      }
+    }
+  }, [pathname]);
 
   useEffect(() => {
     if (isPublicPath(pathname)) {
@@ -82,7 +160,10 @@ export function AuthGuard({ children }: { children: ReactNode }) {
     }
 
     let active = true;
-    setReady(false);
+    const hasCached = Boolean(readSessionCache());
+    if (!authorizedRef.current && !hasCached) {
+      setReady(false);
+    }
     setForbidden(false);
 
     const checkSession = async (isPoll = false) => {
@@ -97,11 +178,11 @@ export function AuthGuard({ children }: { children: ReactNode }) {
         if (response.ok && data?.authenticated) {
           const userId = data?.user?.id ? String(data.user.id) : null;
           const role = data?.user?.role as string | undefined;
-          const pages = (data?.user?.pages || []) as string[];
           const adminUnlocked =
             role !== "admin" || data?.user?.adminUnlocked === true || data?.adminUnlocked === true;
 
           if (role === "admin" && !adminUnlocked) {
+            clearSessionCache();
             gatewayClient.setAuthEnabled(false);
             if (isAdminPinPath(pathname)) {
               bindDeviceCacheUser(userId);
@@ -111,6 +192,8 @@ export function AuthGuard({ children }: { children: ReactNode }) {
             router.replace(`/admin-pin?next=${encodeURIComponent(safeNextPath(pathname))}`);
             return;
           }
+
+          writeSessionCache(data);
 
           if (isAdminPinPath(pathname)) {
             const next = safeNextPath(
@@ -127,7 +210,7 @@ export function AuthGuard({ children }: { children: ReactNode }) {
           gatewayClient.bindUser(userId);
           gatewayClient.ensureConnected();
           if (!isPoll) {
-            void gatewayClient.refreshDevices({ force: true });
+            void gatewayClient.refreshDevices();
           }
 
           const pageKey = pathToPageKey(pathname);
@@ -140,6 +223,7 @@ export function AuthGuard({ children }: { children: ReactNode }) {
           return;
         }
 
+        clearSessionCache();
         gatewayClient.setAuthEnabled(false);
         clearDeviceRegistryCache();
         gatewayClient.clearCachedDevices();
@@ -150,7 +234,7 @@ export function AuthGuard({ children }: { children: ReactNode }) {
         redirectToLogin(router, pathname, reason);
       } catch {
         if (!active) return;
-        if (!isPoll) redirectToLogin(router, pathname);
+        if (!isPoll && !authorizedRef.current) redirectToLogin(router, pathname);
       } finally {
         if (active && !isPoll) setReady(true);
       }

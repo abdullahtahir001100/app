@@ -95,6 +95,19 @@ function verifyWsTicket(token) {
     }
 }
 
+const verifiedTokenCache = new Map();
+
+function hashAuthTokenSha256(token) {
+    return 'sha256:' + crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
+function timingSafeHexEqual(a, b) {
+    const bufA = Buffer.from(String(a));
+    const bufB = Buffer.from(String(b));
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+}
+
 async function verifyUserToken(token) {
     if (!token) return null;
     try {
@@ -107,7 +120,21 @@ async function verifyUserToken(token) {
         if (!user) return null;
         if (user.isBlocked) return null;
         if (user.authTokenHash) {
-            const matches = await bcrypt.compare(token, user.authTokenHash);
+            let matches = false;
+            if (String(user.authTokenHash).startsWith('sha256:')) {
+                matches = timingSafeHexEqual(hashAuthTokenSha256(token), user.authTokenHash);
+            } else {
+                const cachedHash = verifiedTokenCache.get(token);
+                if (cachedHash && cachedHash === user.authTokenHash) {
+                    matches = true;
+                } else {
+                    matches = await bcrypt.compare(token, user.authTokenHash);
+                    if (matches) {
+                        if (verifiedTokenCache.size > 500) verifiedTokenCache.clear();
+                        verifiedTokenCache.set(token, user.authTokenHash);
+                    }
+                }
+            }
             if (!matches) return null;
         }
 
@@ -165,7 +192,7 @@ async function ensureAuthDatabase() {
 
 async function setUserAuthSession(user, token) {
     if (!user?._id || !token) return null;
-    const tokenHash = await bcrypt.hash(token, 12);
+    const tokenHash = hashAuthTokenSha256(token);
     if (isMysql()) {
         await getMysqlAdapter().updateUser(user._id, {
             authTokenHash: tokenHash,
