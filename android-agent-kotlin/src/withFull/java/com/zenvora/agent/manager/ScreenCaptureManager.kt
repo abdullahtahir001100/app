@@ -47,6 +47,8 @@ class ScreenCaptureManager(private val context: Context) {
     private var onFrame: ((ByteArray) -> Unit)? = null
     private var lastFrameBytes = 0
     private var lastPushAt = 0L
+    private var lastJpeg: ByteArray? = null
+    private var keepaliveRunnable: Runnable? = null
     private var reusableBitmap: Bitmap? = null
     private var reusableCroppedBitmap: Bitmap? = null
     private var reusableCanvas: Canvas? = null
@@ -81,6 +83,27 @@ class ScreenCaptureManager(private val context: Context) {
             } catch (_: Exception) {
             }
         }
+        startKeepalive()
+    }
+
+    private fun startKeepalive() {
+        val h = captureHandler ?: return
+        keepaliveRunnable?.let { h.removeCallbacks(it) }
+        val r = object : Runnable {
+            override fun run() {
+                if (!isCapturing) return
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastPushAt >= 750L) {
+                    lastJpeg?.let {
+                        lastPushAt = now
+                        onFrame?.invoke(it)
+                    }
+                }
+                h.postDelayed(this, 750L)
+            }
+        }
+        keepaliveRunnable = r
+        h.postDelayed(r, 750L)
     }
 
     fun applyStreamSettings(payload: org.json.JSONObject) {
@@ -102,6 +125,8 @@ class ScreenCaptureManager(private val context: Context) {
 
     fun stopCapture() {
         isCapturing = false
+        keepaliveRunnable?.let { captureHandler?.removeCallbacks(it) }
+        keepaliveRunnable = null
         captureJob?.cancel()
         captureJob = null
     }
@@ -255,6 +280,7 @@ class ScreenCaptureManager(private val context: Context) {
                 compressBitmap(bmp)
             }
             lastFrameBytes = jpeg.size
+            lastJpeg = jpeg
             onFrame?.invoke(jpeg)
         } finally {
             image.close()
