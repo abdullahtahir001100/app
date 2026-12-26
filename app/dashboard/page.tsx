@@ -1315,7 +1315,7 @@ export default function DashboardPage() {
                 <div className="text-xs sm:text-sm text-muted-foreground">
                   {selectedPlatform === "android" ? (
                     <span>
-                      APK v1.9.8:{" "}
+                      APK v1.9.8 (Auto-Config):{" "}
                       <a
                         href={`${apiBase}/api/agent/download?platform=android&flavor=lite${bootstrapCode ? `&code=${encodeURIComponent(bootstrapCode)}` : ""}`}
                         target="_blank"
@@ -1324,16 +1324,7 @@ export default function DashboardPage() {
                       >
                         Lite (No Foreground)
                       </a>
-                      {" ("}
-                      <a
-                        href={`${apiBase}/api/agent/download?platform=android&flavor=lite&manual=1`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="hover:underline"
-                      >
-                        Token
-                      </a>
-                      {") · "}
+                      {" · "}
                       <a
                         href={`${apiBase}/api/agent/download?platform=android&flavor=full${bootstrapCode ? `&code=${encodeURIComponent(bootstrapCode)}` : ""}`}
                         target="_blank"
@@ -1342,16 +1333,25 @@ export default function DashboardPage() {
                       >
                         Full (All Access)
                       </a>
-                      {" ("}
+                      <br />
+                      Manual Token:{" "}
+                      <a
+                        href={`${apiBase}/api/agent/download?platform=android&flavor=lite&manual=1`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="hover:underline"
+                      >
+                        Lite
+                      </a>
+                      {" · "}
                       <a
                         href={`${apiBase}/api/agent/download?platform=android&flavor=full&manual=1`}
                         target="_blank"
                         rel="noreferrer"
                         className="hover:underline"
                       >
-                        Token
+                        Full
                       </a>
-                      {")"}
                     </span>
                   ) : selectedPlatform === "mac" ? (
                     "ZenvoraAgent (Mach-O) · launchd supervisor & native controls"
