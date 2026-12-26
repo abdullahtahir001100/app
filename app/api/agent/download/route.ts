@@ -165,7 +165,7 @@ export async function GET(req: NextRequest) {
           );
           await execFileAsync("zip", ["-q", "-r", workApk, "assets/zenvora_config.json"], { cwd: tmpDir });
 
-          // Find apksigner
+          // Find apksigner & zipalign (Android 11+ / targetSdk 35 requires 4-byte aligned resources.arsc before signing)
           const sdkRoot = process.env.ANDROID_HOME || path.join(os.homedir(), "Library", "Android", "sdk");
           const apksignerPaths = [
             "/usr/bin/apksigner",
@@ -173,7 +173,21 @@ export async function GET(req: NextRequest) {
             path.join(sdkRoot, "build-tools", "34.0.0", "apksigner"),
             path.join(sdkRoot, "build-tools", "36.0.0", "apksigner"),
           ];
+          const zipalignPaths = [
+            "/usr/local/bin/zipalign",
+            "/usr/bin/zipalign",
+            path.join(sdkRoot, "build-tools", "35.0.0", "zipalign"),
+            path.join(sdkRoot, "build-tools", "34.0.0", "zipalign"),
+            path.join(sdkRoot, "build-tools", "36.0.0", "zipalign"),
+          ];
           const apksigner = apksignerPaths.find((p) => existsSync(p));
+          const zipalign = zipalignPaths.find((p) => existsSync(p));
+          let targetApk = workApk;
+          if (zipalign) {
+            const alignedApk = path.join(tmpDir, "aligned.apk");
+            await execFileAsync(zipalign, ["-f", "-p", "4", workApk, alignedApk]);
+            targetApk = alignedApk;
+          }
           if (apksigner) {
             const ksPropsPath = path.join(process.cwd(), "android-agent-kotlin", "keystore.properties");
             let ksArgs: string[] = [];
@@ -197,8 +211,8 @@ export async function GET(req: NextRequest) {
               }
             }
             if (ksArgs.length > 0) {
-              await execFileAsync(apksigner, ["sign", ...ksArgs, workApk]);
-              data = await readFile(workApk);
+              await execFileAsync(apksigner, ["sign", ...ksArgs, targetApk]);
+              data = await readFile(targetApk);
             }
           }
         } finally {

@@ -75,7 +75,8 @@ RUN if [ -f /tmp/rust_out/ZenvoraAgent ]; then \
       chmod +x /app/public/downloads/ZenvoraAgent-linux; \
     fi && rm -rf /tmp/rust_out
 
-# Copy freshly built Android APKs (Ultra, Lite, Full) + apksigner tools
+# Copy freshly built Android APKs (Ultra, Lite, Full) + zipalign tool
+COPY --from=android-builder /opt/android-sdk/build-tools/35.0.0/zipalign /usr/local/bin/zipalign
 COPY --from=android-builder /build/android/build/outputs/apk/ /tmp/apk_out/
 RUN if [ -f /tmp/apk_out/ultra/release/android-agent-kotlin-ultra-release.apk ]; then cp /tmp/apk_out/ultra/release/android-agent-kotlin-ultra-release.apk /app/public/downloads/Zenvora-ultra.apk; fi && \
     if [ -f /tmp/apk_out/lite/release/android-agent-kotlin-lite-release.apk ]; then cp /tmp/apk_out/lite/release/android-agent-kotlin-lite-release.apk /app/public/downloads/Zenvora-lite.apk; fi && \
