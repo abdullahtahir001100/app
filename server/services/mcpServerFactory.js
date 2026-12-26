@@ -33,7 +33,7 @@ const {
     captureCameraOnDevice,
     runShellCommandOnDevice,
 } = require('./mcpGatewayBridge');
-const { recordDeviceMedia } = require('./mcpMediaRecorder');
+const { recordDeviceMedia, recordDeviceAudio } = require('./mcpMediaRecorder');
 const mcpAutomation = require('./mcpAutomationService');
 
 const WORKSPACE_ROOT = path.resolve(__dirname, '../..');
@@ -551,6 +551,30 @@ function createZenvoraMcpServer(authCtx) {
                     fps,
                 });
                 return okJson(rec);
+            })
+    );
+
+    server.tool(
+        'record_audio',
+        'Record live microphone/system audio from a target device for N seconds into a playable WAV file on server (auto-deleted on download or 10m TTL) and return downloadUrl.',
+        {
+            deviceId: z.string().min(1),
+            durationSeconds: z.number().int().min(2).max(60).optional(),
+            includeMic: z.boolean().optional(),
+            includeSystem: z.boolean().optional(),
+        },
+        async ({ deviceId, durationSeconds = 8, includeMic = true, includeSystem = false }) =>
+            withTool(authCtx, 'record_audio', deviceId, { deviceId, durationSeconds, includeMic, includeSystem }, async () => {
+                assertMcpPage(authCtx, 'camera', 'control:device');
+                await assertDeviceOwnership(authCtx, deviceId);
+                const result = await recordDeviceAudio({
+                    deviceId,
+                    userId: authCtx.userId,
+                    durationSeconds,
+                    includeMic,
+                    includeSystem,
+                });
+                return okJson(result);
             })
     );
 

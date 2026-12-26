@@ -1815,6 +1815,12 @@ function handleSocketBinary(ws, message) {
     }
 
     if (frameType === FRAME_AUDIO_STREAM) {
+        try {
+            const devId = extractDeviceIdFromAgentSocket(ws);
+            if (devId) {
+                require('../services/mcpGatewayBridge').emitMediaFrame(devId, 'audio', message);
+            }
+        } catch (_) {}
         broadcastAudioBinaryFrame(message, activeConnections, ws);
         return;
     }
