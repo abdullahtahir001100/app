@@ -331,22 +331,7 @@ class AgentService : Service() {
     }
 
     private fun startInForeground() {
-        if (com.zenvora.agent.BuildConfig.NO_FOREGROUND_SERVICE) return
-        createServiceNotificationChannel()
-        val notification = buildNotification()
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ServiceCompat.startForeground(
-                    this,
-                    NOTIFICATION_ID,
-                    notification,
-                    idleForegroundTypes()
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
-        } catch (_: Exception) {
-        }
+        updateMediaForeground()
     }
 
     private fun idleForegroundTypes(): Int {
