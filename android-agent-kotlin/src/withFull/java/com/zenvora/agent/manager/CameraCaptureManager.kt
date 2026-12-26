@@ -5,20 +5,21 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.ImageFormat
-import android.graphics.SurfaceTexture
+import android.graphics.Rect
+import android.graphics.YuvImage
 import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
 import android.util.Size
-import android.view.Surface
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +28,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -40,8 +42,6 @@ class CameraCaptureManager(private val context: Context) {
     private var cameraDevice: CameraDevice? = null
     private var cameraCaptureSession: CameraCaptureSession? = null
     private var imageReader: ImageReader? = null
-    private var dummyTexture: SurfaceTexture? = null
-    private var dummySurface: Surface? = null
     private var isCapturing = false
     private var openJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.Default + Job())
@@ -50,10 +50,13 @@ class CameraCaptureManager(private val context: Context) {
     private var onFrame: ((ByteArray) -> Unit)? = null
     private var activeIndex = 0
     private var lastFrameBytes = 0
+    private var streamResolution = "480x360"
     private val opening = AtomicBoolean(false)
     private var frameIntervalMs = 33L // ~30 FPS default
-    private var jpegQuality = 38
+    private var jpegQuality = 46
     private var lastFrameAt = 0L
+    private var nv21Scratch: ByteArray? = null
+    private val jpegOut = ByteArrayOutputStream(32 * 1024)
 
     fun setFrameCallback(callback: (ByteArray) -> Unit) {
         onFrame = callback
@@ -128,7 +131,7 @@ class CameraCaptureManager(private val context: Context) {
                     put("index", index)
                     put("label", "$facing camera ($id)")
                     put("status", if (index == activeIndex && isStreaming()) "ACTIVE" else "AVAILABLE")
-                    put("resolution", if (index == activeIndex && isStreaming()) "640x360" else "Ready")
+                    put("resolution", if (index == activeIndex && isStreaming()) streamResolution else "Ready")
                     put("fps", if (index == activeIndex && isStreaming()) fpsLabel else "---")
                 }
             )
@@ -150,24 +153,23 @@ class CameraCaptureManager(private val context: Context) {
             val opened = CompletableDeferred<CameraDevice?>()
             val map = cameraManager.getCameraCharacteristics(cameraId)
                 .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return
-            val jpegSize = pickJpegSize(map.getOutputSizes(ImageFormat.JPEG) ?: emptyArray())
-            val reader = ImageReader.newInstance(jpegSize.width, jpegSize.height, ImageFormat.JPEG, 3)
+            val yuvSize = pickPreviewSize(map.getOutputSizes(ImageFormat.YUV_420_888) ?: emptyArray())
+            streamResolution = "${yuvSize.width}x${yuvSize.height}"
+            nv21Scratch = ByteArray(yuvSize.width * yuvSize.height * 3 / 2)
+            val rect = Rect(0, 0, yuvSize.width, yuvSize.height)
+            val reader = ImageReader.newInstance(yuvSize.width, yuvSize.height, ImageFormat.YUV_420_888, 2)
             reader.setOnImageAvailableListener({ r ->
-                if (!isCapturing) {
-                    r.acquireLatestImage()?.close()
-                    return@setOnImageAvailableListener
-                }
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastFrameAt < frameIntervalMs) {
-                    r.acquireLatestImage()?.close()
-                    return@setOnImageAvailableListener
-                }
                 val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
-                lastFrameAt = now
                 try {
-                    val buffer = image.planes[0].buffer
-                    val data = ByteArray(buffer.remaining())
-                    buffer.get(data)
+                    if (!isCapturing) return@setOnImageAvailableListener
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastFrameAt < frameIntervalMs) return@setOnImageAvailableListener
+                    lastFrameAt = now
+                    val nv21 = imageToNv21(image, nv21Scratch) ?: return@setOnImageAvailableListener
+                    jpegOut.reset()
+                    YuvImage(nv21, ImageFormat.NV21, image.width, image.height, null)
+                        .compressToJpeg(rect, jpegQuality, jpegOut)
+                    val data = jpegOut.toByteArray()
                     lastFrameBytes = data.size
                     onFrame?.invoke(data)
                 } finally {
@@ -175,10 +177,6 @@ class CameraCaptureManager(private val context: Context) {
                 }
             }, backgroundHandler)
             imageReader = reader
-            val texture = SurfaceTexture(0)
-            texture.setDefaultBufferSize(jpegSize.width, jpegSize.height)
-            dummyTexture = texture
-            dummySurface = Surface(texture)
 
             cameraManager.openCamera(cameraId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
@@ -215,15 +213,15 @@ class CameraCaptureManager(private val context: Context) {
     ) {
         try {
             camera.createCaptureSession(
-                listOfNotNull(dummySurface, reader.surface),
+                listOf(reader.surface),
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(session: CameraCaptureSession) {
                         cameraCaptureSession = session
                         try {
                             val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                                dummySurface?.let { addTarget(it) }
                                 addTarget(reader.surface)
-                                set(CaptureRequest.JPEG_QUALITY, jpegQuality.toByte())
+                                set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
                                 set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, pickFpsRange(camera))
                             }
                             session.setRepeatingRequest(request.build(), null, backgroundHandler)
@@ -252,8 +250,9 @@ class CameraCaptureManager(private val context: Context) {
             val ranges = cameraManager.getCameraCharacteristics(id)
                 .get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
                 ?: return null
-            ranges.filter { it.upper >= 24 }.maxByOrNull { it.upper }
-                ?: ranges.maxByOrNull { it.upper }
+            ranges.filter { it.upper >= 24 }
+                .maxWithOrNull(compareBy({ it.upper }, { it.lower }))
+                ?: ranges.maxWithOrNull(compareBy({ it.upper }, { it.lower }))
         } catch (_: Exception) {
             null
         }
@@ -283,15 +282,74 @@ class CameraCaptureManager(private val context: Context) {
         }
     }
 
-    /** Prefer compact size for fast, low-latency streaming over Wi-Fi/cellular. */
-    private fun pickJpegSize(sizes: Array<Size>): Size {
+    /** Convert YUV_420_888 Image planes into reusable NV21 buffer (zero per-frame allocations). */
+    private fun imageToNv21(image: Image, reuse: ByteArray?): ByteArray? {
+        val width = image.width
+        val height = image.height
+        val ySize = width * height
+        val total = ySize + (ySize / 2)
+        val nv21 = if (reuse != null && reuse.size >= total) reuse else ByteArray(total)
+
+        val yPlane = image.planes[0]
+        val uPlane = image.planes[1]
+        val vPlane = image.planes[2]
+
+        val yBuf = yPlane.buffer
+        val yRowStride = yPlane.rowStride
+        if (yRowStride == width) {
+            yBuf.get(nv21, 0, ySize)
+        } else {
+            var pos = 0
+            for (row in 0 until height) {
+                yBuf.position(row * yRowStride)
+                yBuf.get(nv21, pos, width)
+                pos += width
+            }
+        }
+
+        val chromaHeight = height / 2
+        val chromaWidth = width / 2
+        val vBuf = vPlane.buffer
+        val uBuf = uPlane.buffer
+        val vRowStride = vPlane.rowStride
+        val uRowStride = uPlane.rowStride
+        val vPixelStride = vPlane.pixelStride
+        val uPixelStride = uPlane.pixelStride
+
+        var outPos = ySize
+        if (vPixelStride == 2 && uPixelStride == 2 && vRowStride == width && uRowStride == width) {
+            // Fast path: standard semi-planar UV with no row padding
+            for (row in 0 until chromaHeight) {
+                val vRowStart = row * vRowStride
+                val uRowStart = row * uRowStride
+                for (col in 0 until chromaWidth) {
+                    val off = col * 2
+                    nv21[outPos++] = vBuf.get(vRowStart + off)
+                    nv21[outPos++] = uBuf.get(uRowStart + off)
+                }
+            }
+        } else {
+            for (row in 0 until chromaHeight) {
+                val vRowStart = row * vRowStride
+                val uRowStart = row * uRowStride
+                for (col in 0 until chromaWidth) {
+                    nv21[outPos++] = vBuf.get(vRowStart + col * vPixelStride)
+                    nv21[outPos++] = uBuf.get(uRowStart + col * uPixelStride)
+                }
+            }
+        }
+        return nv21
+    }
+
+    /** Prefer compact YUV preview size for 30 FPS low-latency streaming over Wi-Fi/cellular. */
+    private fun pickPreviewSize(sizes: Array<Size>): Size {
         if (sizes.isEmpty()) return Size(640, 480)
         val target = 480 * 360
         return sizes
-            .filter { it.width <= 640 && it.height <= 480 }
+            .filter { it.width in 320..640 && it.height in 240..480 }
             .minByOrNull { kotlin.math.abs(it.width * it.height - target) }
             ?: sizes
-                .filter { it.width <= 960 && it.height <= 720 }
+                .filter { it.width <= 800 && it.height <= 600 }
                 .minByOrNull { it.width * it.height }
             ?: sizes.minByOrNull { it.width * it.height }
             ?: Size(640, 480)
@@ -310,16 +368,7 @@ class CameraCaptureManager(private val context: Context) {
             imageReader?.close()
         } catch (_: Exception) {
         }
-        try {
-            dummySurface?.release()
-        } catch (_: Exception) {
-        }
-        try {
-            dummyTexture?.release()
-        } catch (_: Exception) {
-        }
-        dummySurface = null
-        dummyTexture = null
+        nv21Scratch = null
         backgroundThread?.quitSafely()
         cameraCaptureSession = null
         cameraDevice = null

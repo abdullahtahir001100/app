@@ -12,6 +12,7 @@ import okhttp3.Request
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -72,7 +73,7 @@ class MediaClient(
                     seq.incrementAndGet(),
                     auth.toString()
                 )
-                webSocket.send(ByteString.of(*frame))
+                webSocket.send(frame.toByteString())
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
@@ -91,7 +92,7 @@ class MediaClient(
                     }
                     ZVProtocol.MSG_HEARTBEAT -> {
                         val ack = ZVProtocol.encodeFrame(ZVProtocol.MSG_HEARTBEAT_ACK, frame.seq)
-                        webSocket.send(ByteString.of(*ack))
+                        webSocket.send(ack.toByteString())
                     }
                 }
             }
@@ -134,15 +135,15 @@ class MediaClient(
     private fun flush(payload: ByteArray) {
         val ws = webSocket ?: return
         if (!authed.get()) return
-        // Drop stale frames if socket send buffer already has >192KB queued (prevents multi-second lag on slow links).
-        if (ws.queueSize() > 192L * 1024L) return
+        // Drop stale frames if socket send buffer already has >96KB queued (prevents multi-second lag on slow links).
+        if (ws.queueSize() > 96L * 1024L) return
         val frame = ZVProtocol.encodeFrame(
             ZVProtocol.MSG_MEDIA_FRAME,
             seq.incrementAndGet(),
             payload
         )
         try {
-            ws.send(ByteString.of(*frame))
+            ws.send(frame.toByteString())
         } catch (e: Exception) {
             Log.w(TAG, "Send failed ($channel): ${e.message}")
             markDown()

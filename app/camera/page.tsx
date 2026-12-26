@@ -339,7 +339,7 @@ export default function CameraPage() {
           canvas.height = bitmap.height;
         }
         ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = "high";
+        ctx.imageSmoothingQuality = "medium";
         ctx.drawImage(bitmap, 0, 0);
       }
 
@@ -774,7 +774,7 @@ export default function CameraPage() {
     if (isCameraOn) {
       resetLivePreview();
       setTimeout(() => {
-        dispatchControl("START_STREAM", { target_fps: 30, jpeg_quality: 56, width: 1280, height: 720 }, undefined, true);
+        dispatchControl("START_STREAM", { target_fps: 30, jpeg_quality: 46, width: 640, height: 480 }, undefined, true);
       }, 300);
     }
   };
@@ -922,7 +922,7 @@ export default function CameraPage() {
     } catch {
       // ignore storage errors
     }
-    dispatchControl("START_STREAM", { target_fps: 30, jpeg_quality: 56, width: 1280, height: 720 }, deviceId, true);
+    dispatchControl("START_STREAM", { target_fps: 30, jpeg_quality: 46, width: 640, height: 480 }, deviceId, true);
     void loadServerGallery(deviceId);
     setCommandStatus(`Camera turning on for ${deviceId}...`);
   };
