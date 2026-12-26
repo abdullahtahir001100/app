@@ -597,7 +597,6 @@ router.get('/usage', attachUser, requirePagePermission('logs.usage'), requireUse
                 ...scope,
                 lastOpened: { $gte: start, $lte: end },
                 duration: { $gt: 0 },
-                category: { $ne: 'usagestats' },
             }).sort({ lastOpened: -1 }).limit(2000).lean(),
             ActivityLog.find({
                 ...scope,

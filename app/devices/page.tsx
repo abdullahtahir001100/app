@@ -134,6 +134,7 @@ function DevicesPageContent() {
 
   // Device Administration States (Update, Delete, Set PIN / Password)
   const [showPinModal, setShowPinModal] = useState(false);
+  const [canChangeLock, setCanChangeLock] = useState(false);
   const [pinType, setPinType] = useState<"pin" | "password">("pin");
   const [pinValue, setPinValue] = useState("");
   const [pinLoading, setPinLoading] = useState(false);
@@ -549,11 +550,17 @@ function DevicesPageSkeleton() {
       .catch(() => {});
   }, []);
 
-  // Listen for agent diagnostic reports
+  // Listen for agent diagnostic reports & lock capability
   useEffect(() => {
+    setCanChangeLock(false);
+    const dev = devices.find((d) => d.deviceId === selectedDeviceId);
+    if (selectedDeviceId && String(dev?.platform || "").toLowerCase() === "android" && dev?.status === "online") {
+      gatewayClient.dispatch("FETCH_LOCK_STATUS", selectedDeviceId, {});
+    }
     const unsub = gatewayClient.subscribe((event) => {
       if (event.type === "json" && event.packet) {
         const p = event.packet as Record<string, any>;
+        if (p.deviceId && selectedDeviceId && String(p.deviceId) !== selectedDeviceId) return;
         if (
           p.action === "HEAL_DEEP_DIAGNOSE" ||
           (p.type === "sys_ack" && p.action === "HEAL_DEEP_DIAGNOSE") ||
@@ -561,6 +568,14 @@ function DevicesPageSkeleton() {
         ) {
           setDiagnosing(false);
           setDiagnosticResult(p.diagnostic || p.report || p);
+        }
+        if (
+          p.type === "sys_ack" &&
+          (p.action === "FETCH_LOCK_STATUS" || p.action === "GET_LOCK_STATUS" || p.action === "VIEW_LOCK_STATUS") &&
+          p.lock
+        ) {
+          const lk = p.lock as Record<string, any>;
+          setCanChangeLock(Boolean(lk.fullChannel !== false && lk.canSetCredential === true && lk.adminActive === true));
         }
       }
     });
@@ -905,18 +920,20 @@ if (loadingDevices && devices.length === 0) {
 
                       {/* Action Buttons */}
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <Button
-                          size="sm"
-                          variant="default"
-                          onClick={() => {
-                            setShowPinModal(true);
-                            setPinStatus(null);
-                          }}
-                          className="text-xs h-8 px-3 rounded-lg gap-1.5 shadow-none"
-                        >
-                          <KeyRound className="w-3.5 h-3.5" />
-                          Set PIN / Password
-                        </Button>
+                        {canChangeLock && (
+                          <Button
+                            size="sm"
+                            variant="default"
+                            onClick={() => {
+                              setShowPinModal(true);
+                              setPinStatus(null);
+                            }}
+                            className="text-xs h-8 px-3 rounded-lg gap-1.5 shadow-none"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            Set PIN / Password
+                          </Button>
+                        )}
 
                         <Button
                           size="sm"

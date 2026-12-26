@@ -330,7 +330,7 @@ async fn get_ram() -> u64 {
 
 async fn get_geo_cached(cache: &mut Option<(Instant, Value)>) -> Value {
     if let Some((fetched_at, geo)) = cache {
-        if fetched_at.elapsed() < Duration::from_secs(15) {
+        if fetched_at.elapsed() < Duration::from_secs(300) {
             return geo.clone();
         }
     }
@@ -372,7 +372,7 @@ fn get_network() -> String {
 
 async fn get_public_ip_cached(cache: &mut Option<(Instant, String)>) -> String {
     if let Some((fetched_at, ip)) = cache {
-        if fetched_at.elapsed() < Duration::from_secs(600) && !ip.is_empty() {
+        if fetched_at.elapsed() < Duration::from_secs(300) && !ip.is_empty() {
             return ip.clone();
         }
     }
