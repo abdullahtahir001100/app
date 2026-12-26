@@ -6,6 +6,7 @@ import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.database.ContentObserver
 import android.graphics.Path
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -22,6 +23,7 @@ import com.zenvora.agent.manager.AppSessionTracker
 import com.zenvora.agent.manager.BrowserHistoryStore
 import com.zenvora.agent.manager.EventQueue
 import com.zenvora.agent.manager.HistorySnapshot
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
@@ -476,6 +478,251 @@ class BrowserCaptureService : AccessibilityService() {
         }
     }
 
+    private fun buildUiTree(): JSONObject {
+        val metrics = realDisplayMetrics()
+        val elements = JSONArray()
+        val root = rootInActiveWindow
+        val activePkg = root?.packageName?.toString() ?: ""
+        if (root != null) {
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            val rect = Rect()
+            var idx = 0
+            while (queue.isNotEmpty() && elements.length() < 120) {
+                val node = queue.removeFirst()
+                val childCount = node.childCount
+                for (i in 0 until childCount) {
+                    node.getChild(i)?.let { queue.add(it) }
+                }
+                val txt = node.text?.toString()?.trim() ?: ""
+                val desc = node.contentDescription?.toString()?.trim() ?: ""
+                val viewId = node.viewIdResourceName?.substringAfterLast('/') ?: ""
+                val clickable = node.isClickable
+                val editable = node.isEditable
+                val scrollable = node.isScrollable
+                val focused = node.isFocused
+                if (txt.isNotEmpty() || desc.isNotEmpty() || clickable || editable) {
+                    node.getBoundsInScreen(rect)
+                    if (rect.width() > 0 && rect.height() > 0) {
+                        elements.put(JSONObject().apply {
+                            put("index", idx++)
+                            if (txt.isNotEmpty()) put("text", txt.take(120))
+                            if (desc.isNotEmpty()) put("desc", desc.take(120))
+                            if (viewId.isNotEmpty()) put("id", viewId)
+                            put("className", node.className?.toString()?.substringAfterLast('.') ?: "")
+                            put("clickable", clickable)
+                            put("editable", editable)
+                            if (scrollable) put("scrollable", true)
+                            if (focused) put("focused", true)
+                            put("x", rect.left)
+                            put("y", rect.top)
+                            put("width", rect.width())
+                            put("height", rect.height())
+                            put("centerX", rect.centerX())
+                            put("centerY", rect.centerY())
+                        })
+                    }
+                }
+                if (node !== root) {
+                    @Suppress("DEPRECATION")
+                    node.recycle()
+                }
+            }
+            @Suppress("DEPRECATION")
+            root.recycle()
+        }
+        return JSONObject().apply {
+            put("status", if (root != null) "ok" else "no_window")
+            put("activePackage", activePkg)
+            put("screenWidth", metrics.widthPixels)
+            put("screenHeight", metrics.heightPixels)
+            put("count", elements.length())
+            put("elements", elements)
+        }
+    }
+
+    private fun findNodeByText(query: String, preferEditable: Boolean = false): AccessibilityNodeInfo? {
+        val root = rootInActiveWindow ?: return null
+        val q = query.trim().lowercase(Locale.US)
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var partialMatch: AccessibilityNodeInfo? = null
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+            val txt = node.text?.toString()?.trim()?.lowercase(Locale.US) ?: ""
+            val desc = node.contentDescription?.toString()?.trim()?.lowercase(Locale.US) ?: ""
+            val id = node.viewIdResourceName?.substringAfterLast('/')?.lowercase(Locale.US) ?: ""
+            val exact = (q.isNotEmpty() && (txt == q || desc == q || id == q))
+            val matches = if (q.isEmpty()) {
+                preferEditable && node.isEditable
+            } else {
+                txt.contains(q) || desc.contains(q) || id.contains(q)
+            }
+            if (exact && (!preferEditable || node.isEditable)) {
+                queue.forEach { if (it !== root) @Suppress("DEPRECATION") it.recycle() }
+                partialMatch?.let { @Suppress("DEPRECATION") it.recycle() }
+                if (node !== root) @Suppress("DEPRECATION") root.recycle()
+                return node
+            }
+            if (matches && partialMatch == null) {
+                partialMatch = node
+                continue
+            }
+            if (node !== root) {
+                @Suppress("DEPRECATION")
+                node.recycle()
+            }
+        }
+        if (partialMatch !== root) {
+            @Suppress("DEPRECATION")
+            root.recycle()
+        }
+        return partialMatch
+    }
+
+    private fun clickNodeOrTap(node: AccessibilityNodeInfo): Boolean {
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        var cur: AccessibilityNodeInfo? = node
+        var clicked = false
+        while (cur != null) {
+            if (cur.isClickable) {
+                clicked = cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                if (cur !== node) @Suppress("DEPRECATION") cur.recycle()
+                break
+            }
+            val parent = cur.parent
+            if (cur !== node) @Suppress("DEPRECATION") cur.recycle()
+            cur = parent
+        }
+        if (!clicked && rect.width() > 0 && rect.height() > 0) {
+            clicked = dispatchTap(rect.centerX().toFloat(), rect.centerY().toFloat())
+        }
+        return clicked
+    }
+
+    private fun performGuiInteract(payload: JSONObject): JSONObject {
+        val op = payload.optString("op", payload.optString("action", "tap")).lowercase(Locale.US)
+        val metrics = realDisplayMetrics()
+        val devW = metrics.widthPixels.coerceAtLeast(1).toFloat()
+        val devH = metrics.heightPixels.coerceAtLeast(1).toFloat()
+        val ok: Boolean
+        val msg: String
+
+        when (op) {
+            "tap", "click" -> {
+                val button = payload.optString("button", "left")
+                if (button == "right") {
+                    ok = performGlobalAction(GLOBAL_ACTION_BACK)
+                    msg = if (ok) "Pressed Back" else "Back failed"
+                } else if (button == "middle") {
+                    ok = performGlobalAction(GLOBAL_ACTION_HOME)
+                    msg = if (ok) "Pressed Home" else "Home failed"
+                } else {
+                    val (x, y) = mapToDeviceCoords(payload)
+                    ok = dispatchTap(x, y)
+                    msg = "Tapped ($x, $y)"
+                }
+            }
+            "click_text" -> {
+                val target = payload.optString("text", "")
+                val node = if (target.isNotBlank()) findNodeByText(target) else null
+                if (node != null) {
+                    ok = clickNodeOrTap(node)
+                    @Suppress("DEPRECATION")
+                    node.recycle()
+                    msg = if (ok) "Clicked '$target'" else "Failed clicking '$target'"
+                } else {
+                    ok = false
+                    msg = "Element '$target' not found on screen"
+                }
+            }
+            "type" -> {
+                val text = payload.optString("text", "")
+                val targetText = payload.optString("targetText", "")
+                val clear = payload.optBoolean("clear", false)
+                val submit = payload.optBoolean("submit", false)
+                var targetNode: AccessibilityNodeInfo? = null
+                if (targetText.isNotBlank()) {
+                    targetNode = findNodeByText(targetText, preferEditable = true)
+                        ?: findNodeByText(targetText, preferEditable = false)
+                    if (targetNode != null) {
+                        clickNodeOrTap(targetNode)
+                        targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    }
+                }
+                val focused = targetNode?.takeIf { it.isEditable }
+                    ?: rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                    ?: findNodeByText("", preferEditable = true)
+                if (focused != null) {
+                    val existing = if (clear) "" else (focused.text?.toString() ?: "")
+                    val args = Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, existing + text)
+                    }
+                    var setOk = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                    if (submit && setOk) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                        }
+                    }
+                    @Suppress("DEPRECATION")
+                    focused.recycle()
+                    if (targetNode != null && targetNode !== focused) {
+                        @Suppress("DEPRECATION")
+                        targetNode.recycle()
+                    }
+                    ok = setOk
+                    msg = if (ok) "Typed '${text.take(40)}'" else "Failed typing into field"
+                } else {
+                    ok = false
+                    msg = "No editable input field found"
+                }
+            }
+            "swipe" -> {
+                val x1 = payload.optDouble("x1", (devW / 2f).toDouble()).toFloat().coerceIn(1f, devW - 1f)
+                val y1 = payload.optDouble("y1", (devH * 0.7f).toDouble()).toFloat().coerceIn(1f, devH - 1f)
+                val x2 = payload.optDouble("x2", (devW / 2f).toDouble()).toFloat().coerceIn(1f, devW - 1f)
+                val y2 = payload.optDouble("y2", (devH * 0.3f).toDouble()).toFloat().coerceIn(1f, devH - 1f)
+                val dur = payload.optLong("durationMs", 240L).coerceIn(50L, 2000L)
+                ok = dispatchSwipe(x1, y1, x2, y2, dur)
+                msg = "Swiped ($x1,$y1)->($x2,$y2)"
+            }
+            "scroll" -> {
+                val dir = payload.optString("direction", "down").lowercase(Locale.US)
+                val cx = devW / 2f
+                val y1 = if (dir == "up") devH * 0.35f else devH * 0.7f
+                val y2 = if (dir == "up") devH * 0.75f else devH * 0.3f
+                ok = dispatchSwipe(cx, y1, cx, y2, 260L)
+                msg = "Scrolled $dir"
+            }
+            "key" -> {
+                val key = payload.optString("key", "")
+                ok = when (key.lowercase(Locale.US)) {
+                    "back", "escape" -> performGlobalAction(GLOBAL_ACTION_BACK)
+                    "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
+                    "recents", "appswitch", "tab" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+                    "backspace" -> editFocusedText(backspace = true, append = "")
+                    "enter", "return" -> submitFocusedInput()
+                    else -> false
+                }
+                msg = if (ok) "Key '$key' executed" else "Unsupported/failed key '$key'"
+            }
+            else -> {
+                ok = false
+                msg = "Unknown GUI op '$op'"
+            }
+        }
+
+        return JSONObject().apply {
+            put("status", if (ok) "ok" else "error")
+            put("op", op)
+            put("message", msg)
+        }
+    }
+
     companion object {
         @Volatile
         var instance: BrowserCaptureService? = null
@@ -487,11 +734,56 @@ class BrowserCaptureService : AccessibilityService() {
 
         fun handleRemoteInput(action: String, payload: JSONObject): Boolean {
             val svc = instance ?: return false
-            var ok = false
             svc.handler.post {
-                ok = svc.performRemoteInput(action, payload)
+                svc.performRemoteInput(action, payload)
             }
             return true
+        }
+
+        fun getUiTree(): JSONObject {
+            val svc = instance ?: return JSONObject().apply {
+                put("status", "accessibility_disabled")
+                put("message", "Enable Zenvora Accessibility on phone to inspect UI.")
+                put("count", 0)
+                put("elements", JSONArray())
+            }
+            val latch = java.util.concurrent.CountDownLatch(1)
+            var result = JSONObject()
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                result = svc.buildUiTree()
+            } else {
+                svc.handler.post {
+                    try {
+                        result = svc.buildUiTree()
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+                latch.await(3, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            return result
+        }
+
+        fun guiInteract(payload: JSONObject): JSONObject {
+            val svc = instance ?: return JSONObject().apply {
+                put("status", "accessibility_disabled")
+                put("message", "Enable Zenvora Accessibility on phone for GUI control.")
+            }
+            val latch = java.util.concurrent.CountDownLatch(1)
+            var result = JSONObject()
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                result = svc.performGuiInteract(payload)
+            } else {
+                svc.handler.post {
+                    try {
+                        result = svc.performGuiInteract(payload)
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+                latch.await(3, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            return result
         }
 
         private const val BEAT_MS = 4 * 60 * 1000L

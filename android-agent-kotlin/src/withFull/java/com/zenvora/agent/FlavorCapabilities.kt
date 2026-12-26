@@ -210,6 +210,70 @@ object FlavorCapabilities {
                     onReply(JSONObject().put("type", "sys_ack").put("action", action).put("status", "error").put("message", "Device administrator required"))
                 }
             }
+            "OPEN_APP", "LAUNCH_APP" -> {
+                val pkgArg = payload.optString("packageName", payload.optString("package", "")).trim()
+                val nameArg = payload.optString("appName", payload.optString("app", "")).trim()
+                val pm = app.packageManager
+                var targetPkg: String? = null
+                var targetLabel = nameArg.ifBlank { pkgArg }
+                if (pkgArg.isNotBlank() && pm.getLaunchIntentForPackage(pkgArg) != null) {
+                    targetPkg = pkgArg
+                } else if (nameArg.isNotBlank() || pkgArg.isNotBlank()) {
+                    val needle = (nameArg.ifBlank { pkgArg }).lowercase()
+                    val apps = pm.getInstalledApplications(0)
+                    var partialPkg: String? = null
+                    var partialLabel = ""
+                    for (ai in apps) {
+                        if (pm.getLaunchIntentForPackage(ai.packageName) == null) continue
+                        val lbl = pm.getApplicationLabel(ai).toString()
+                        if (lbl.equals(needle, ignoreCase = true) || ai.packageName.equals(needle, ignoreCase = true)) {
+                            targetPkg = ai.packageName
+                            targetLabel = lbl
+                            break
+                        }
+                        if (partialPkg == null && (lbl.lowercase().contains(needle) || ai.packageName.lowercase().contains(needle))) {
+                            partialPkg = ai.packageName
+                            partialLabel = lbl
+                        }
+                    }
+                    if (targetPkg == null && partialPkg != null) {
+                        targetPkg = partialPkg
+                        targetLabel = partialLabel
+                    }
+                }
+                if (targetPkg != null) {
+                    val launch = pm.getLaunchIntentForPackage(targetPkg)?.apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                    }
+                    if (launch != null) {
+                        app.startActivity(launch)
+                        onReply(JSONObject().apply {
+                            put("type", "sys_ack")
+                            put("action", action)
+                            put("status", "ok")
+                            put("packageName", targetPkg)
+                            put("appName", targetLabel)
+                            put("message", "Launched $targetLabel ($targetPkg)")
+                        })
+                    } else {
+                        onReply(JSONObject().put("type", "sys_ack").put("action", action).put("status", "error").put("message", "No launch intent for $targetPkg"))
+                    }
+                } else {
+                    onReply(JSONObject().put("type", "sys_ack").put("action", action).put("status", "error").put("message", "App '$targetLabel' not found on device"))
+                }
+            }
+            "GET_UI_TREE", "OPENCLAW_INSPECT_UI" -> {
+                val tree = com.zenvora.agent.service.BrowserCaptureService.getUiTree()
+                tree.put("type", "sys_ack")
+                tree.put("action", action)
+                onReply(tree)
+            }
+            "GUI_INTERACT" -> {
+                val res = com.zenvora.agent.service.BrowserCaptureService.guiInteract(payload)
+                res.put("type", "sys_ack")
+                res.put("action", action)
+                onReply(res)
+            }
             else -> {
                 if (action.startsWith("REMOTE_")) {
                     val handled = com.zenvora.agent.service.BrowserCaptureService.handleRemoteInput(action, payload)

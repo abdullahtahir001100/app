@@ -13,6 +13,7 @@ const AppHistory = require('../models/AppHistory');
 const Notification = require('../models/Notification');
 const CallLog = require('../models/CallLog');
 const SmsMessage = require('../models/SmsMessage');
+const Contact = require('../models/Contact');
 const BlockedIp = require('../models/BlockedIp');
 const UserAuditLog = require('../models/UserAuditLog');
 const liveLogBus = require('./liveLogBus');
@@ -299,6 +300,142 @@ function createZenvoraMcpServer(authCtx) {
                 }
                 const ack = await dispatchAndWait(deviceId, action, payload, null, 12000);
                 return okJson({ deviceId, action, ack });
+            })
+    );
+
+    server.tool(
+        'launch_app',
+        'Open/launch any installed application by name or package name on Android, macOS, Windows, or Linux (e.g. WhatsApp, Chrome, Settings). No LLM API key needed.',
+        {
+            deviceId: z.string().min(1),
+            appName: z.string().min(1).describe('Human app name like "WhatsApp" or package/bundle name'),
+            packageName: z.string().optional().describe('Optional exact Android package name like "com.whatsapp"'),
+        },
+        async ({ deviceId, appName, packageName }) =>
+            withTool(authCtx, 'launch_app', deviceId, { deviceId, appName, packageName }, async () => {
+                assertMcpPage(authCtx, 'devices', 'control:device');
+                const dev = await assertDeviceOwnership(authCtx, deviceId);
+                if (dev?.platform === 'android') {
+                    const ack = await dispatchAndWait(deviceId, 'OPEN_APP', { appName, packageName }, null, 12000);
+                    return okJson({ deviceId, platform: 'android', ...ack });
+                }
+                if (dev?.platform === 'darwin' || dev?.platform === 'macos') {
+                    const safe = String(appName).replace(/"/g, '\\"');
+                    const res = await runShellCommandOnDevice(deviceId, `open -a "${safe}"`, 10000);
+                    return okJson({ deviceId, platform: dev.platform, appName, ...res });
+                }
+                if (dev?.platform === 'win32' || dev?.platform === 'windows') {
+                    const safe = String(appName).replace(/'/g, "''");
+                    const res = await runShellCommandOnDevice(deviceId, `powershell -Command "Start-Process '${safe}'"`, 10000);
+                    return okJson({ deviceId, platform: dev.platform, appName, ...res });
+                }
+                const safe = String(appName).replace(/"/g, '\\"');
+                const res = await runShellCommandOnDevice(deviceId, `nohup "${safe}" >/dev/null 2>&1 &`, 10000);
+                return okJson({ deviceId, platform: dev?.platform || 'unknown', appName, ...res });
+            })
+    );
+
+    server.tool(
+        'get_ui_elements',
+        'Inspect the live on-screen UI tree (buttons, search bars, chat rows, text inputs with exact x/y coordinates and text) on Android (via Accessibility) or Desktop (OPENCLAW_INSPECT_UI). Use this to see what is on screen and click/type directly without any LLM API key.',
+        {
+            deviceId: z.string().min(1),
+        },
+        async ({ deviceId }) =>
+            withTool(authCtx, 'get_ui_elements', deviceId, { deviceId }, async () => {
+                assertMcpPage(authCtx, 'screen', 'control:device');
+                const dev = await assertDeviceOwnership(authCtx, deviceId);
+                const action = dev?.platform === 'android' ? 'GET_UI_TREE' : 'OPENCLAW_INSPECT_UI';
+                const ack = await dispatchAndWait(deviceId, action, {}, null, 12000);
+                return okJson({ deviceId, platform: dev?.platform, ...ack });
+            })
+    );
+
+    server.tool(
+        'gui_interact',
+        'Control the device GUI directly via pointer/touch/keyboard: tap (x,y), click_text (find & click element by visible text like "Search", "Abdullah", "Send"), type (enter text into focused or targetText field, with optional submit), swipe, scroll, or key (Back, Home, Recents, Enter, Backspace).',
+        {
+            deviceId: z.string().min(1),
+            op: z.enum(['tap', 'click', 'click_text', 'type', 'swipe', 'scroll', 'key']),
+            x: z.number().optional(),
+            y: z.number().optional(),
+            button: z.enum(['left', 'right', 'middle']).optional(),
+            text: z.string().optional(),
+            targetText: z.string().optional().describe('Optional label/placeholder of input box to focus before typing (e.g. "Search", "Message")'),
+            clear: z.boolean().optional(),
+            submit: z.boolean().optional(),
+            x1: z.number().optional(),
+            y1: z.number().optional(),
+            x2: z.number().optional(),
+            y2: z.number().optional(),
+            durationMs: z.number().int().min(50).max(2000).optional(),
+            direction: z.enum(['up', 'down']).optional(),
+            key: z.string().optional(),
+        },
+        async (args) =>
+            withTool(authCtx, 'gui_interact', args.deviceId, args, async () => {
+                assertMcpPage(authCtx, 'screen', 'control:device');
+                const dev = await assertDeviceOwnership(authCtx, args.deviceId);
+                if (dev?.platform === 'android') {
+                    const ack = await dispatchAndWait(args.deviceId, 'GUI_INTERACT', args, null, 12000);
+                    return okJson({ deviceId: args.deviceId, platform: 'android', ...ack });
+                }
+                // Desktop fallback via REMOTE_MOUSE_* / REMOTE_KEY_*
+                if (args.op === 'tap' || args.op === 'click') {
+                    const btn = args.button || 'left';
+                    await dispatchAndWait(args.deviceId, 'REMOTE_MOUSE_DOWN', { x: args.x || 0, y: args.y || 0, button: btn }, null, 8000);
+                    const ack = await dispatchAndWait(args.deviceId, 'REMOTE_MOUSE_UP', { x: args.x || 0, y: args.y || 0, button: btn }, null, 8000);
+                    return okJson({ deviceId: args.deviceId, op: args.op, ack });
+                }
+                if (args.op === 'scroll') {
+                    const delta = args.direction === 'up' ? 300 : -300;
+                    const ack = await dispatchAndWait(args.deviceId, 'REMOTE_MOUSE_WHEEL', { delta }, null, 8000);
+                    return okJson({ deviceId: args.deviceId, op: 'scroll', ack });
+                }
+                if (args.op === 'type' && args.text) {
+                    const ack = await dispatchAndWait(args.deviceId, 'REMOTE_KEY_DOWN', { text: args.text }, null, 8000);
+                    return okJson({ deviceId: args.deviceId, op: 'type', ack });
+                }
+                if (args.op === 'key' && args.key) {
+                    const ack = await dispatchAndWait(args.deviceId, 'REMOTE_KEY_DOWN', { code: args.key }, null, 8000);
+                    return okJson({ deviceId: args.deviceId, op: 'key', ack });
+                }
+                const ack = await dispatchAndWait(args.deviceId, 'GUI_INTERACT', args, null, 12000);
+                return okJson({ deviceId: args.deviceId, ack });
+            })
+    );
+
+    server.tool(
+        'get_contacts',
+        'Search or list saved phone contacts (name and phone number) on Android devices. Use this when asked to message or call a person by name.',
+        {
+            deviceId: z.string().optional(),
+            search: z.string().optional().describe('Optional name or phone substring to filter contacts'),
+            refresh: z.boolean().optional().describe('Set true to trigger fresh FETCH_CONTACTS sync from device first'),
+            limit: z.number().int().min(1).max(500).optional(),
+        },
+        async ({ deviceId, search, refresh = false, limit = 100 }) =>
+            withTool(authCtx, 'get_contacts', deviceId || null, { search, refresh, limit }, async () => {
+                assertMcpPage(authCtx, 'phone.contacts', 'read:logs');
+                const ids = await getScopedDeviceIds(authCtx, deviceId);
+                if (refresh && deviceId && isDeviceOnline(deviceId)) {
+                    try {
+                        await dispatchAndWait(deviceId, 'FETCH_CONTACTS', {}, null, 6000);
+                    } catch { }
+                }
+                const query = ids ? { deviceId: { $in: ids } } : {};
+                if (search && search.trim()) {
+                    const safeRegex = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+                    query.$or = [{ name: safeRegex }, { phone: safeRegex }];
+                }
+                let rows = await Contact.find(query).sort({ name: 1 }).limit(limit).lean();
+                if (rows.length === 0 && !refresh && deviceId && isDeviceOnline(deviceId)) {
+                    try {
+                        await dispatchAndWait(deviceId, 'FETCH_CONTACTS', {}, null, 6000);
+                        rows = await Contact.find(query).sort({ name: 1 }).limit(limit).lean();
+                    } catch { }
+                }
+                return okJson({ count: rows.length, contacts: rows });
             })
     );
 
