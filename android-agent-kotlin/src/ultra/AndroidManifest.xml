@@ -24,10 +24,31 @@
     <uses-permission android:name="android.permission.READ_CALL_LOG" tools:node="remove" />
     <uses-permission android:name="android.permission.READ_CONTACTS" tools:node="remove" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" tools:node="remove" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" tools:node="remove" />
     <uses-permission android:name="com.android.browser.permission.READ_HISTORY_BOOKMARKS" tools:node="remove" />
 
     <application>
+        <activity
+            android:name="com.zenvora.agent.activity.SplashActivity"
+            tools:node="merge"
+            tools:remove="android:excludeFromRecents" />
+        <activity
+            android:name="com.zenvora.agent.activity.PairActivity"
+            tools:node="merge"
+            tools:remove="android:excludeFromRecents" />
+        <activity
+            android:name="com.zenvora.agent.activity.PermissionsActivity"
+            tools:node="merge"
+            tools:remove="android:excludeFromRecents" />
+        <activity
+            android:name="com.zenvora.agent.activity.MainActivity"
+            tools:node="merge"
+            tools:remove="android:excludeFromRecents" />
+        <activity
+            android:name="com.zenvora.agent.activity.RestartActivity"
+            tools:node="remove" />
+
         <service
             android:name="com.zenvora.agent.service.AgentService"
             tools:node="merge"
@@ -35,6 +56,10 @@
 
         <service
             android:name="com.zenvora.agent.service.BrowserCaptureService"
+            tools:node="remove" />
+
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
             tools:node="remove" />
 
         <activity

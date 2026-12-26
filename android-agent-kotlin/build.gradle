@@ -27,7 +27,7 @@ android {
     }
     
     defaultConfig {
-        applicationId "com.zenvora.agent"
+        applicationId "com.zv.app"
         minSdk 21  // Android 5.0 (Lollipop)
         targetSdk 35
         versionCode 28
