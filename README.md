@@ -128,8 +128,93 @@ Deploy the complete Zenvora server (Web App + MongoDB + MySQL + Media Processing
 ```bash
 git clone https://github.com/abdullahtahir001100/app.git
 cd app
-# Add your .env file with PORT, JWT_SECRET, NEXTAUTH_SECRET, and your server URL
+# Create .env using the template below, then start:
 docker compose up -d --build
 ```
 
 Open **`http://localhost:3000`** (or your server domain/IP) to create your account and start pairing devices.
+
+---
+
+## Environment Configuration (`.env` Reference)
+
+Create a `.env` file in the project root. Replace the placeholders with your own values:
+
+### Required Variables
+```env
+# --- Server & Public URLs ---
+PORT=3000
+NODE_ENV=production
+NEXTAUTH_URL=http://YOUR_SERVER_IP:3000/
+NEXT_PUBLIC_APP_URL=http://YOUR_SERVER_IP:3000/
+NEXT_PUBLIC_API_URL=http://YOUR_SERVER_IP:3000/
+NEXT_PUBLIC_GATEWAY_URL=ws://YOUR_SERVER_IP:3000/ws/gateway
+NEXT_PUBLIC_MEDIA_URL=ws://YOUR_SERVER_IP:3000/ws/media
+ZENVORA_API_URL=http://YOUR_SERVER_IP:3000/
+ZENVORA_GATEWAY_URL=ws://YOUR_SERVER_IP:3000/ws/gateway
+
+# --- Security & Authentication ---
+JWT_SECRET=replace-with-a-long-random-secret
+NEXTAUTH_SECRET=replace-with-another-long-random-secret
+JWT_EXPIRES=7d
+ADMIN_EMAIL=admin@yourdomain.com
+DEFAULT_ADMIN_EMAIL=admin@yourdomain.com
+DEFAULT_ADMIN_PASSWORD=change-this-password
+ADMIN_UNLOCK_PIN=123456
+
+# --- Primary Database ---
+DATABASE_PROVIDER=mongo
+MONGODB_URI=mongodb://127.0.0.1:27017/zenvora
+```
+
+### Optional Variables (Add Only If Needed)
+```env
+# --- CORS & Reverse Proxy / Tunnel ---
+CORS_ORIGINS=http://YOUR_SERVER_IP:3000,https://your-domain.com
+TUNNEL_URL=https://your-domain.com
+
+# --- MySQL / MariaDB or PostgreSQL (Optional Alternative / Dual DB) ---
+MYSQL_CONFIG_MODE=uri
+MYSQL_URL=mysql://user:password@127.0.0.1:3306/zenvora
+MYSQL_DATABASE=zenvora
+MYSQL_PASSWORD=
+POSTGRES_URL=
+
+# --- Cloud Media Storage (Cloudinary) ---
+CLOUDINARY_CLOUD_NAME=
+CLOUDINARY_API_KEY=
+CLOUDINARY_API_SECRET=
+
+# --- Google OAuth Sign-In ---
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GOOGLE_REDIRECT_URI=http://YOUR_SERVER_IP:3000/api/auth/google
+
+# --- Email / OTP (SMTP) ---
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_SECURE=false
+SMTP_USER=
+SMTP_PASS=
+
+# --- Optional AI Pilot Keys (Not required for MCP tools) ---
+GEMINI_API_KEY=
+OPENAI_API_KEY=
+ANTHROPIC_API_KEY=
+GROQ_API_KEY=
+DEEPSEEK_API_KEY=
+OPENROUTER_API_KEY=
+
+# --- WebSocket & Transport Tuning ---
+PREFERRED_MEDIA_TRANSPORT=wss
+WS_HEARTBEAT_MS=25000
+WS_CONNECTION_TIMEOUT_MS=30000
+ENABLE_CONTROL_TCP=0
+
+# --- Custom Agent Download URLs / Paths ---
+ZENVORA_AGENT_DOWNLOAD_URL=http://YOUR_SERVER_IP:3000/api/agent/download
+NEXT_PUBLIC_AGENT_DOWNLOAD_URL=http://YOUR_SERVER_IP:3000/api/agent/download
+NEXT_PUBLIC_ANDROID_APK_URL=http://YOUR_SERVER_IP:3000/api/agent/download?platform=android&flavor=full
+NEXT_PUBLIC_ANDROID_FULL_APK_URL=http://YOUR_SERVER_IP:3000/api/agent/download?platform=android&flavor=full
+NEXT_PUBLIC_ANDROID_LITE_APK_URL=http://YOUR_SERVER_IP:3000/api/agent/download?platform=android&flavor=lite
+```
