@@ -9,6 +9,9 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -26,18 +29,21 @@ class AudioCapture(private val context: Context) {
 
     private val TAG = "AudioCapture"
     private var audioRecord: AudioRecord? = null
+    private var aec: AcousticEchoCanceler? = null
+    private var ns: NoiseSuppressor? = null
+    private var agc: AutomaticGainControl? = null
     private var isRecording = false
     private var recordingJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.Default + Job())
     private var onAudio: ((ByteArray) -> Unit)? = null
 
-    private val sampleRate = 44100
+    private val sampleRate = 48000
     private val minBuf = AudioRecord.getMinBufferSize(
         sampleRate,
         AudioFormat.CHANNEL_IN_MONO,
         AudioFormat.ENCODING_PCM_16BIT
-    ).coerceAtLeast(4096)
-    private val readChunkSize = 4096 // ~46ms @ 44.1kHz mono 16-bit
+    ).coerceAtLeast(3840)
+    private val readChunkSize = 1920 // 20ms @ 48kHz mono 16-bit (standard VoIP frame)
 
     private var audioTrack: AudioTrack? = null
     private var speakerSampleRate = 0
@@ -72,6 +78,21 @@ class AudioCapture(private val context: Context) {
     fun stopCapture() {
         isRecording = false
         recordingJob?.cancel()
+        try {
+            aec?.release()
+        } catch (_: Exception) {
+        }
+        try {
+            ns?.release()
+        } catch (_: Exception) {
+        }
+        try {
+            agc?.release()
+        } catch (_: Exception) {
+        }
+        aec = null
+        ns = null
+        agc = null
         try {
             audioRecord?.stop()
         } catch (_: Exception) {
@@ -149,7 +170,7 @@ class AudioCapture(private val context: Context) {
                             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                             .build()
                     )
-                    .setBufferSizeInBytes(minOut * 2)
+                    .setBufferSizeInBytes(minOut * 4)
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
             } else {
@@ -159,7 +180,7 @@ class AudioCapture(private val context: Context) {
                     rate,
                     AudioFormat.CHANNEL_OUT_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
-                    minOut * 2,
+                    minOut * 4,
                     AudioTrack.MODE_STREAM
                 )
             }
@@ -172,14 +193,25 @@ class AudioCapture(private val context: Context) {
 
     private fun initializeAudioRecord() {
         try {
-            audioRecord = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
+            val rec = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
-                minBuf * 2
+                minBuf * 3
             )
-            audioRecord?.startRecording()
+            val sid = rec.audioSessionId
+            if (AcousticEchoCanceler.isAvailable()) {
+                aec = AcousticEchoCanceler.create(sid)?.apply { enabled = true }
+            }
+            if (NoiseSuppressor.isAvailable()) {
+                ns = NoiseSuppressor.create(sid)?.apply { enabled = true }
+            }
+            if (AutomaticGainControl.isAvailable()) {
+                agc = AutomaticGainControl.create(sid)?.apply { enabled = true }
+            }
+            rec.startRecording()
+            audioRecord = rec
         } catch (e: SecurityException) {
             Log.e(TAG, "Microphone permission needed: ${e.message}")
         }
