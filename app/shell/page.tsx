@@ -133,7 +133,15 @@ export default function ShellPage() {
   const [selectedDevice, setSelectedDevice] = useState(searchParams.get("device") || "");
   const [status, setStatus] = useState("Connecting SSH PTY…");
   const [isPtyLive, setIsPtyLive] = useState(false);
+  const [isExecuting, setIsExecuting] = useState(false);
+  const execTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showDevicePicker, setShowDevicePicker] = useState(false);
+
+  const markExecuting = () => {
+    setIsExecuting(true);
+    if (execTimerRef.current) clearTimeout(execTimerRef.current);
+    execTimerRef.current = setTimeout(() => setIsExecuting(false), 900);
+  };
   const [shellEngine, setShellEngine] = useState<ShellEngine>("auto");
 
   // VS Code / Copilot-style non-AI learned autocomplete state
@@ -423,15 +431,13 @@ export default function ShellPage() {
   useEffect(() => {
     if (devices.length === 0) return;
     const knownIds = devices.map((d) => d.value);
-    const requested = searchParams.get("device") || "";
-    if (requested && knownIds.includes(requested)) {
-      if (selectedDeviceRef.current !== requested) {
-        selectedDeviceRef.current = requested;
-        setSelectedDevice(requested);
-      }
+    if (selectedDeviceRef.current && knownIds.includes(selectedDeviceRef.current)) {
       return;
     }
-    if (selectedDeviceRef.current && knownIds.includes(selectedDeviceRef.current)) {
+    const requested = searchParams.get("device") || "";
+    if (requested && knownIds.includes(requested)) {
+      selectedDeviceRef.current = requested;
+      setSelectedDevice(requested);
       return;
     }
     const online = devices.find((d) => d.status === "online");
@@ -469,6 +475,7 @@ export default function ShellPage() {
         if (chunk) {
           termRef.current?.write(chunk);
           setIsPtyLive(true);
+          markExecuting();
         }
         return;
       }
@@ -486,6 +493,7 @@ export default function ShellPage() {
         }
         const stdout = String(shellPayload.stdout || packet.stdout || "");
         const stderr = String(shellPayload.stderr || packet.stderr || "");
+        if (stdout || stderr) markExecuting();
         if (stdout) termRef.current?.write(stdout.replace(/\n/g, "\r\n") + "\r\n");
         if (stderr) termRef.current?.write(`\x1b[31m${stderr.replace(/\n/g, "\r\n")}\x1b[0m\r\n`);
       }
@@ -563,6 +571,7 @@ export default function ShellPage() {
     setSelectedDevice(deviceValue);
     selectedDeviceRef.current = deviceValue;
     setShowDevicePicker(false);
+    router.replace(`/shell?device=${encodeURIComponent(deviceValue)}`);
     termRef.current?.clear();
     termRef.current?.writeln(`\x1b[34mSwitching SSH PTY to ${deviceValue}…\x1b[0m`);
     startPtySession(deviceValue);
@@ -595,13 +604,28 @@ export default function ShellPage() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#f5f7fb] text-slate-800">
       <div className="flex flex-1 flex-col min-h-0 p-4 gap-2">
-        <div className="relative flex flex-1 flex-col min-h-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_10px_40px_rgba(15,23,42,0.06)]">
+        <div className="relative flex flex-1 flex-col min-h-0 rounded-xl border border-slate-200 bg-white shadow-[0_10px_40px_rgba(15,23,42,0.06)]">
           {/* Top toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white/90 px-3 py-2 backdrop-blur">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white/90 px-3 py-2 rounded-t-xl backdrop-blur">
             <div className="flex items-center gap-2">
               <span
+                title={
+                  !isConnected || selectedDeviceOption?.status === "offline"
+                    ? "Offline"
+                    : isExecuting
+                      ? "Executing (Full Speed)"
+                      : isPtyLive || selectedDeviceOption?.status === "online"
+                        ? "Online"
+                        : "Slow / Standby"
+                }
                 className={`h-2.5 w-2.5 rounded-full ${
-                  isPtyLive ? "bg-emerald-500 animate-pulse" : "bg-amber-400 animate-pulse"
+                  !isConnected || selectedDeviceOption?.status === "offline"
+                    ? "bg-rose-500"
+                    : isExecuting
+                      ? "bg-purple-500 animate-pulse"
+                      : isPtyLive || selectedDeviceOption?.status === "online"
+                        ? "bg-emerald-500"
+                        : "bg-amber-400 animate-pulse"
                 }`}
               />
               <span className="text-xs font-semibold text-slate-800">
@@ -699,7 +723,7 @@ export default function ShellPage() {
                   <span className="max-w-[140px] truncate">{selectedDeviceOption?.label || selectedDevice || "Select Device"}</span>
                 </button>
                 {showDevicePicker && (
-                  <div className="absolute left-0 top-9 z-30 min-w-[240px] rounded-md border border-slate-200 bg-white p-2 shadow-lg">
+                  <div className="absolute right-0 top-9 z-50 min-w-[240px] rounded-md border border-slate-200 bg-white p-2 shadow-lg">
                     {devices.length === 0 ? (
                       <div className="px-2 py-1 text-xs text-slate-500">No devices found</div>
                     ) : (
