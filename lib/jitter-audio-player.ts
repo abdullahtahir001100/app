@@ -20,12 +20,13 @@ export class JitterAudioPlayer {
   private sampleQueue: Float32Array = new Float32Array(0);
   private sampleRate: number = 48000;
   private isRunning: boolean = false;
+  private isBuffering: boolean = true;
   private currentVolume: number = 1.0;
   private onLevelUpdate?: (peak: number) => void;
   private lastLevelTime: number = 0;
 
-  // Buffer target depth in seconds
-  private readonly TARGET_BUFFER_SECS = 0.06;
+  // Buffer target depth in seconds (80ms pre-buffer prevents 960-vs-1024 sample underrun buzz)
+  private readonly TARGET_BUFFER_SECS = 0.08;
   private readonly MAX_BUFFER_SECS = 0.35;
 
   constructor(options?: { sampleRate?: number; onLevel?: (peak: number) => void }) {
@@ -151,9 +152,18 @@ export class JitterAudioPlayer {
     const queue = this.sampleQueue;
 
     if (queue.length === 0) {
-      // Buffer empty: emit absolute silence
+      this.isBuffering = true;
       output.fill(0);
       return;
+    }
+
+    const minPrebuffer = Math.max(outputLen * 2, Math.round(this.sampleRate * this.TARGET_BUFFER_SECS));
+    if (this.isBuffering) {
+      if (queue.length < minPrebuffer) {
+        output.fill(0);
+        return;
+      }
+      this.isBuffering = false;
     }
 
     if (queue.length >= outputLen) {
@@ -161,20 +171,21 @@ export class JitterAudioPlayer {
       output.set(queue.subarray(0, outputLen));
       this.sampleQueue = queue.subarray(outputLen);
     } else {
-      // Under-run: copy available samples and smoothly fade out to eliminate click
+      // Under-run: copy available samples, fade out smoothly, and re-enter prebuffer
       output.set(queue);
-      const remaining = outputLen - queue.length;
       let lastVal = queue.length > 0 ? queue[queue.length - 1] : 0;
       for (let i = queue.length; i < outputLen; i++) {
-        lastVal *= 0.92; // exponential decay conceal
+        lastVal *= 0.92;
         output[i] = lastVal;
       }
       this.sampleQueue = new Float32Array(0);
+      this.isBuffering = true;
     }
   }
 
   public stop() {
     this.isRunning = false;
+    this.isBuffering = true;
     this.sampleQueue = new Float32Array(0);
     if (this.processorNode) {
       try {
