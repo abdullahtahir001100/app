@@ -124,10 +124,12 @@ export default function ShellPage() {
   const ptyStartedRef = useRef(false);
   const currentLineRef = useRef("");
 
-  const shellId = useMemo(
-    () => searchParams.get("shellId") || newShellId(),
-    [searchParams]
-  );
+  const initialShellIdRef = useRef<string | null>(null);
+  const urlShellId = searchParams.get("shellId");
+  if (!initialShellIdRef.current) {
+    initialShellIdRef.current = urlShellId || newShellId();
+  }
+  const shellId = urlShellId || initialShellIdRef.current;
 
   const [selectedDevice, setSelectedDevice] = useState(searchParams.get("device") || "");
   const [status, setStatus] = useState("Connecting SSH PTY…");
@@ -135,6 +137,18 @@ export default function ShellPage() {
   const [isExecuting, setIsExecuting] = useState(false);
   const execTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showDevicePicker, setShowDevicePicker] = useState(false);
+  const devicePickerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showDevicePicker) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (devicePickerRef.current && !devicePickerRef.current.contains(e.target as Node)) {
+        setShowDevicePicker(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [showDevicePicker]);
 
   const markExecuting = () => {
     setIsExecuting(true);
@@ -611,19 +625,28 @@ export default function ShellPage() {
   };
 
   const handleDeviceSelect = (deviceValue: string) => {
+    setShowDevicePicker(false);
+    if (selectedDeviceRef.current === deviceValue) {
+      termRef.current?.focus();
+      return;
+    }
     if (selectedDeviceRef.current && selectedDeviceRef.current !== deviceValue) {
-      sendControl("PTY_CLOSE", { shellId }, selectedDeviceRef.current);
+      const prevDev = devicesRef.current.find((d) => d.value === selectedDeviceRef.current);
+      if (prevDev?.platform !== "android") {
+        sendControl("PTY_CLOSE", { shellId }, selectedDeviceRef.current);
+      }
     }
     ptyStartedRef.current = false;
     setIsPtyLive(false);
     currentLineRef.current = "";
     setTypedLine("");
-    setSelectedDevice(deviceValue);
     selectedDeviceRef.current = deviceValue;
-    setShowDevicePicker(false);
-    router.replace(`/shell?device=${encodeURIComponent(deviceValue)}`);
+    setSelectedDevice(deviceValue);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", `/shell?device=${encodeURIComponent(deviceValue)}`);
+    }
     termRef.current?.clear();
-    termRef.current?.writeln(`\x1b[34mSwitching SSH PTY to ${deviceValue}…\x1b[0m`);
+    termRef.current?.writeln(`\x1b[34mSwitching shell to ${deviceValue}…\x1b[0m`);
     startPtySession(deviceValue);
     termRef.current?.focus();
   };
@@ -656,7 +679,7 @@ export default function ShellPage() {
       <div className="flex flex-1 flex-col min-h-0 p-4 gap-2">
         <div className="relative flex flex-1 flex-col min-h-0 rounded-xl border border-slate-200 bg-white shadow-[0_10px_40px_rgba(15,23,42,0.06)]">
           {/* Top toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white/90 px-3 py-2 rounded-t-xl backdrop-blur">
+          <div className="relative z-30 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white/90 px-3 py-2 rounded-t-xl backdrop-blur">
             <div className="flex items-center gap-2">
               <span
                 title={
@@ -758,8 +781,9 @@ export default function ShellPage() {
               >
                 <ArrowLeft className="h-4 w-4" />
               </button>
-              <div className="relative">
+              <div ref={devicePickerRef} className="relative">
                 <button
+                  type="button"
                   onClick={() => setShowDevicePicker((prev) => !prev)}
                   className="flex h-7 items-center gap-1.5 rounded-sm border border-slate-200 px-2.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100"
                   aria-label="Select device"
@@ -768,7 +792,7 @@ export default function ShellPage() {
                   <span className="max-w-[140px] truncate">{selectedDeviceOption?.label || selectedDevice || "Select Device"}</span>
                 </button>
                 {showDevicePicker && (
-                  <div className="absolute right-0 top-9 z-50 min-w-[240px] rounded-md border border-slate-200 bg-white p-2 shadow-lg">
+                  <div className="absolute right-0 top-9 z-50 min-w-[240px] rounded-md border border-slate-200 bg-white p-1.5 shadow-lg">
                     {devices.length === 0 ? (
                       <div className="px-2 py-1 text-xs text-slate-500">No devices found</div>
                     ) : (
@@ -780,12 +804,18 @@ export default function ShellPage() {
                             e.stopPropagation();
                             handleDeviceSelect(device.value);
                           }}
-                          className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-sm transition hover:bg-slate-100 ${selectedDevice === device.value
-                              ? "bg-slate-100 text-slate-900"
+                          className={`flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition hover:bg-slate-100 ${selectedDevice === device.value
+                              ? "bg-slate-100 text-slate-900 font-medium"
                               : "text-slate-600"
                             }`}
                         >
-                          <span>{device.label || device.value}</span>
+                          <span className="flex items-center gap-2 truncate">
+                            <span
+                              className={`h-2 w-2 shrink-0 rounded-full ${device.status === "online" ? "bg-emerald-500" : "bg-rose-400"
+                                }`}
+                            />
+                            <span className="truncate">{device.label || device.value}</span>
+                          </span>
                           {selectedDevice === device.value && <span className="text-[10px]">✓</span>}
                         </button>
                       ))
