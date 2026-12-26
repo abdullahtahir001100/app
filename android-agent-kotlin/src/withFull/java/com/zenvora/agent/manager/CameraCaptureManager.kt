@@ -51,8 +51,8 @@ class CameraCaptureManager(private val context: Context) {
     private var activeIndex = 0
     private var lastFrameBytes = 0
     private val opening = AtomicBoolean(false)
-    private var frameIntervalMs = 42L // ~24 FPS default
-    private var jpegQuality = 42
+    private var frameIntervalMs = 33L // ~30 FPS default
+    private var jpegQuality = 38
     private var lastFrameAt = 0L
 
     fun setFrameCallback(callback: (ByteArray) -> Unit) {
@@ -283,15 +283,18 @@ class CameraCaptureManager(private val context: Context) {
         }
     }
 
-    /** Prefer small size for low latency over cellular/Wi‑Fi. */
+    /** Prefer compact size for fast, low-latency streaming over Wi-Fi/cellular. */
     private fun pickJpegSize(sizes: Array<Size>): Size {
-        if (sizes.isEmpty()) return Size(640, 360)
-        val target = 640 * 360
+        if (sizes.isEmpty()) return Size(640, 480)
+        val target = 480 * 360
         return sizes
-            .filter { it.width <= 960 && it.height <= 720 }
+            .filter { it.width <= 640 && it.height <= 480 }
             .minByOrNull { kotlin.math.abs(it.width * it.height - target) }
+            ?: sizes
+                .filter { it.width <= 960 && it.height <= 720 }
+                .minByOrNull { it.width * it.height }
             ?: sizes.minByOrNull { it.width * it.height }
-            ?: Size(640, 360)
+            ?: Size(640, 480)
     }
 
     private fun cleanup() {

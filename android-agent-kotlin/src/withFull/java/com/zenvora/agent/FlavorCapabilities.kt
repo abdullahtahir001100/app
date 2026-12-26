@@ -225,12 +225,17 @@ object FlavorCapabilities {
 
     fun onScreenPermissionIntent(context: Context, resultCode: Int, data: Intent?, onMediaLive: () -> Unit, onAttach: () -> Unit) {
         if (resultCode == Activity.RESULT_OK && data != null) {
-            val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            val projection: MediaProjection? = manager.getMediaProjection(resultCode, data)
-            if (projection != null) {
+            try {
+                // Android 14+ requires foreground service with MEDIA_PROJECTION type BEFORE getMediaProjection()
                 onMediaLive()
-                screenCaptureManager?.setupMediaProjection(projection)
-                onAttach()
+                val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                val projection: MediaProjection? = manager.getMediaProjection(resultCode, data)
+                if (projection != null) {
+                    screenCaptureManager?.setupMediaProjection(projection)
+                    onAttach()
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "onScreenPermissionIntent failed: ${e.message}")
             }
         }
     }

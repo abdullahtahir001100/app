@@ -131,17 +131,22 @@ class ScreenCaptureManager(private val context: Context) {
             }
         }, mainHandler)
         imageReader = reader
-        virtualDisplay = projection.createVirtualDisplay(
-            "zenvora-screen",
-            width,
-            height,
-            dpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            reader.surface,
-            null,
-            mainHandler
-        )
-        Log.i(TAG, "VirtualDisplay ${width}x${height} dpi=$dpi")
+        try {
+            virtualDisplay = projection.createVirtualDisplay(
+                "zenvora-screen",
+                width,
+                height,
+                dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.surface,
+                null,
+                mainHandler
+            )
+            Log.i(TAG, "VirtualDisplay ${width}x${height} dpi=$dpi")
+        } catch (e: Exception) {
+            Log.e(TAG, "createVirtualDisplay failed: ${e.message}")
+            release()
+        }
     }
 
     fun captureOneFrame() {

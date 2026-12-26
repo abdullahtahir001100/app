@@ -692,13 +692,14 @@ export default function ShellPage() {
               <div className="relative">
                 <button
                   onClick={() => setShowDevicePicker((prev) => !prev)}
-                  className="flex h-7 w-7 items-center justify-center rounded-sm text-slate-600 transition hover:bg-slate-100"
+                  className="flex h-7 items-center gap-1.5 rounded-sm border border-slate-200 px-2.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100"
                   aria-label="Select device"
                 >
-                  <MonitorSmartphone className="h-4 w-4" />
+                  <MonitorSmartphone className="h-3.5 w-3.5" />
+                  <span className="max-w-[140px] truncate">{selectedDeviceOption?.label || selectedDevice || "Select Device"}</span>
                 </button>
                 {showDevicePicker && (
-                  <div className="absolute right-0 top-9 z-20 min-w-[200px] rounded-md border border-slate-200 bg-white p-2 shadow-lg">
+                  <div className="absolute left-0 top-9 z-30 min-w-[240px] rounded-md border border-slate-200 bg-white p-2 shadow-lg">
                     {devices.length === 0 ? (
                       <div className="px-2 py-1 text-xs text-slate-500">No devices found</div>
                     ) : (

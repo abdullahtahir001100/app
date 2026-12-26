@@ -217,12 +217,15 @@ class DeviceInfoManager(private val context: Context) {
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
             val providers = listOf(
                 android.location.LocationManager.GPS_PROVIDER,
-                android.location.LocationManager.NETWORK_PROVIDER
+                android.location.LocationManager.NETWORK_PROVIDER,
+                android.location.LocationManager.PASSIVE_PROVIDER
             )
             var best: android.location.Location? = null
             for (p in providers) {
-                val loc = lm.getLastKnownLocation(p) ?: continue
-                if (best == null || loc.accuracy < best.accuracy) best = loc
+                val loc = try { lm.getLastKnownLocation(p) } catch (_: Exception) { null } ?: continue
+                if (best == null || loc.time > best.time + 60_000L || (kotlin.math.abs(loc.time - best.time) <= 60_000L && loc.accuracy < best.accuracy)) {
+                    best = loc
+                }
             }
             best?.let { Pair(it.latitude, it.longitude) }
         } catch (e: Exception) {

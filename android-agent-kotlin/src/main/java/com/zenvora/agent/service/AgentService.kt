@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -56,6 +57,7 @@ class AgentService : Service() {
     private var screenLive = false
     private var cameraLive = false
     private var micLive = false
+    private var wakeLock: PowerManager.WakeLock? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var healJob: Job? = null
 
@@ -63,6 +65,16 @@ class AgentService : Service() {
         super.onCreate()
         createServiceNotificationChannel()
         startInForeground()
+        if (!com.zenvora.agent.BuildConfig.NO_FOREGROUND_SERVICE) {
+            try {
+                val pm = getSystemService(POWER_SERVICE) as PowerManager
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Zenvora::AgentWakeLock").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            } catch (_: Exception) {
+            }
+        }
         KeepAlive.schedule(this)
         KeepAliveWorker.schedule(this)
         ConnectionHealer.scheduleWatchdog(this)
@@ -131,6 +143,11 @@ class AgentService : Service() {
         KeepAliveWorker.schedule(this)
         scope.cancel()
         super.onDestroy()
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Exception) {
+        }
+        wakeLock = null
     }
     
     private fun setupClients() {
