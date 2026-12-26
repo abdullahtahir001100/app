@@ -78,18 +78,90 @@ flowchart LR
 
 ## Screenshots
 
-### Fleet Grid (Multi-Device Live Wall)
-![Fleet Grid](docs/screenshots/fleet-grid.jpg)
+### Authentication & Core Device Control
+#### Login
+![Login](docs/screenshots/login.png)
 
-### MCP Access & Key Generation
-![MCP Access](docs/screenshots/mcp-access.jpg)
+#### Device Dashboard
+![Dashboard](docs/screenshots/dashboard.png)
 
-### Agent Update & Live Logs Modal
-![Update Agent Modal](docs/screenshots/update-agent-modal.jpg)
+#### Devices Management
+![Devices](docs/screenshots/devices.png)
 
-### Transport & Database Settings
-![Transport Settings](docs/screenshots/settings-transport.jpg)
-![Database Settings](docs/screenshots/settings-database.jpg)
+#### Fleet Grid (Multi-Device Live Wall)
+![Fleet Grid](docs/screenshots/fleet.png)
+
+#### Device Cockpit (Screen + Camera + Audio + PTY Shell)
+![Cockpit](docs/screenshots/cockpit.png)
+
+#### Remote Screen Monitor
+![Screen Monitor](docs/screenshots/screen.png)
+
+#### Camera Access
+![Camera Access](docs/screenshots/camera.png)
+
+#### Interactive PTY Shell
+![Shell Control](docs/screenshots/shell.png)
+
+---
+
+### Files, Telemetry & Mobile
+#### File Manager
+![File Manager](docs/screenshots/files.png)
+
+#### Cloud Vault
+![Cloud Vault](docs/screenshots/files-cloud.png)
+
+#### Installed Apps
+![Apps](docs/screenshots/apps.png)
+
+#### Activity & Browser Logs
+![Logs](docs/screenshots/logs.png)
+
+#### Notifications
+![Notifications](docs/screenshots/notifications.png)
+
+#### Phone / Android Controls
+![Phone Controls](docs/screenshots/phone.png)
+
+---
+
+### MCP, Settings & Operations
+#### MCP Access & Token Management
+![MCP Access](docs/screenshots/mcp-access.png)
+
+#### User Settings (Transport, Personal DB, Personal Cloudinary)
+![Settings](docs/screenshots/settings.png)
+
+#### Usage & Resource Analytics
+![Usage](docs/screenshots/usage.png)
+
+#### Agent Ops
+![Agent Ops](docs/screenshots/ops.png)
+
+---
+
+### Admin Console
+#### Admin Security, Master DB/Cloudinary & Dual Replication
+![Admin Security](docs/screenshots/admin-security.png)
+
+#### Admin Users
+![Admin Users](docs/screenshots/admin-users.png)
+
+#### Admin Devices
+![Admin Devices](docs/screenshots/admin-devices.png)
+
+#### Admin Permissions (RBAC)
+![Admin Permissions](docs/screenshots/admin-permissions.png)
+
+#### Admin Online Users
+![Admin Online Users](docs/screenshots/admin-online-users.png)
+
+#### Admin MCP Management & Logs
+![Admin MCP](docs/screenshots/admin-mcp.png)
+
+#### Admin Audit & System Logs
+![Admin Logs](docs/screenshots/admin-logs.png)
 
 ---
 
