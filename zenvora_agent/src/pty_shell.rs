@@ -98,44 +98,42 @@ fn start_unix_pty(
         "/bin/bash"
     };
 
-    let pid = unsafe { libc::fork() };
-    if pid < 0 {
-        unsafe {
-            libc::close(master);
-            libc::close(slave);
-        }
-        return Err("Failed to fork PTY child".to_string());
-    }
-
-    if pid == 0 {
-        unsafe {
-            libc::close(master);
-            libc::setsid();
-            libc::ioctl(slave, libc::TIOCSCTTY as _, 0);
-            libc::dup2(slave, libc::STDIN_FILENO);
-            libc::dup2(slave, libc::STDOUT_FILENO);
-            libc::dup2(slave, libc::STDERR_FILENO);
-            if slave > 2 {
-                libc::close(slave);
-            }
-
-            if let Some(home) = dirs::home_dir() {
-                let _ = std::env::set_current_dir(home);
-            }
-            std::env::set_var("TERM", "xterm-256color");
-            std::env::set_var("COLORTERM", "truecolor");
-
-            let c_bin = CString::new(shell_bin).unwrap_or_else(|_| CString::new("/bin/sh").unwrap());
-            let c_arg = CString::new("-i").unwrap();
-            let argv = [c_bin.as_ptr(), c_arg.as_ptr(), std::ptr::null()];
-            libc::execv(c_bin.as_ptr(), argv.as_ptr());
-            libc::_exit(127);
-        }
-    }
-
-    unsafe {
+    let (stdin_fd, stdout_fd, stderr_fd) = unsafe {
+        let f1 = libc::dup(slave);
+        let f2 = libc::dup(slave);
+        let f3 = libc::dup(slave);
         libc::close(slave);
+        if f1 < 0 || f2 < 0 || f3 < 0 {
+            if f1 >= 0 { libc::close(f1); }
+            if f2 >= 0 { libc::close(f2); }
+            if f3 >= 0 { libc::close(f3); }
+            libc::close(master);
+            return Err("Failed to duplicate PTY slave fds".to_string());
+        }
+        (f1, f2, f3)
+    };
+
+    // Use std::process::Command without pre_exec so macOS uses posix_spawn (safe in multi-threaded Tokio/libdispatch processes).
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(shell_bin);
+    cmd.arg("-i")
+        .env("TERM", "xterm-256color")
+        .env("COLORTERM", "truecolor");
+    if let Some(home) = dirs::home_dir() {
+        cmd.current_dir(home);
     }
+    unsafe {
+        cmd.stdin(Stdio::from_raw_fd(stdin_fd))
+            .stdout(Stdio::from_raw_fd(stdout_fd))
+            .stderr(Stdio::from_raw_fd(stderr_fd));
+    }
+
+    let child = cmd.spawn().map_err(|e| {
+        unsafe { libc::close(master); }
+        format!("Failed to spawn PTY shell: {}", e)
+    })?;
+    let pid = child.id() as libc::pid_t;
+    std::mem::forget(child);
 
     // Duplicate fd for the reader thread so PtySession owns master_fd for writes/resize/drop.
     let read_fd = unsafe { libc::dup(master) };

@@ -61,11 +61,17 @@ Searchable activity/browser/app timelines, real-time notification feed, and Andr
 ![Notifications](docs/screenshots/notifications.png)
 ![Phone Controls](docs/screenshots/phone.png)
 
-### 10. MCP Access, Settings & Sign-In
-Generate MCP keys for AI clients, customize transport/database/cloud settings, and sign in securely.
+### 10. System Architecture, MCP Access, Settings & Sign-In
+Explore interactive system topology diagrams, generate MCP keys for AI clients, customize settings, and sign in securely.
+![System Architecture](docs/screenshots/architecture.png)
 ![MCP Access](docs/screenshots/mcp-access.png)
 ![Settings](docs/screenshots/settings.png)
 ![Login](docs/screenshots/login.png)
+
+---
+
+## Network Topology Diagram
+![Public IP Decision Flow](docs/diagrams/02_public_ip_decision_flow.svg)
 
 ---
 
