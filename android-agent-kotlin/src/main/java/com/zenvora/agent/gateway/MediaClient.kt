@@ -111,25 +111,12 @@ class MediaClient(
     }
 
     fun sendFrame(payload: ByteArray) {
-        latestFrame = payload
         if (!authed.get()) {
+            latestFrame = payload
             ensureConnected()
             return
         }
-        if (!sending.compareAndSet(false, true)) return
-        scope.launch {
-            try {
-                while (true) {
-                    val data = latestFrame ?: break
-                    latestFrame = null
-                    flush(data)
-                    if (latestFrame == null) break
-                }
-            } finally {
-                sending.set(false)
-                if (latestFrame != null) sendFrame(latestFrame!!)
-            }
-        }
+        flush(payload)
     }
 
     private fun flush(payload: ByteArray) {
