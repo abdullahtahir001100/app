@@ -1,7 +1,14 @@
 package com.zenvora.agent.activity
 
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Button
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -54,5 +61,51 @@ class MainActivity : ComponentActivity() {
         badge.setText(
             if (AgentPrefs.isConnected(this)) R.string.online else R.string.offline
         )
+
+        val serverRaw = AgentPrefs.apiUrl(this).ifBlank { AgentPrefs.gatewayUrl(this) }
+        val serverHost = try {
+            val u = java.net.URI(serverRaw)
+            val port = if (u.port > 0) ":${u.port}" else ""
+            "${u.host ?: serverRaw}$port"
+        } catch (_: Exception) {
+            serverRaw.removePrefix("http://").removePrefix("https://").removePrefix("ws://").removePrefix("wss://").substringBefore("/")
+        }
+        findViewById<TextView>(R.id.ipText)?.text = serverHost.ifBlank { "—" }
+
+        val transport = activeTransportLabel()
+        val adbOn = try {
+            Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+        } catch (_: Exception) {
+            false
+        }
+        val usbPlugged = try {
+            val bat = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val plugged = bat?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+            (plugged and BatteryManager.BATTERY_PLUGGED_USB) != 0
+        } catch (_: Exception) {
+            false
+        }
+        val adbLabel = when {
+            adbOn && usbPlugged -> " · ADB USB"
+            adbOn -> " · ADB Ready"
+            else -> ""
+        }
+        findViewById<TextView>(R.id.networkText)?.text = "$transport$adbLabel"
+    }
+
+    private fun activeTransportLabel(): String {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return "Offline"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val net = cm.activeNetwork ?: return "Offline"
+            val caps = cm.getNetworkCapabilities(net) ?: return "Offline"
+            return when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile Data"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+                else -> "Connected"
+            }
+        }
+        @Suppress("DEPRECATION")
+        return cm.activeNetworkInfo?.typeName ?: "Connected"
     }
 }
