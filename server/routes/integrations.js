@@ -501,17 +501,18 @@ router.post('/test-cloudinary', attachUser, requirePagePermission('settings.clou
 });
 
 // 4.1 Cloudinary Config GET & POST
-router.get('/cloudinary-config', attachUser, requirePagePermission('settings.cloudinary'), (req, res) => {
+router.get('/cloudinary-config', attachUser, requirePagePermission('settings.cloudinary'), async (req, res) => {
     try {
-        const cloudName = process.env.CLOUDINARY_CLOUD_NAME || '';
-        const apiKey = process.env.CLOUDINARY_API_KEY || '';
-        const apiSecret = process.env.CLOUDINARY_API_SECRET || '';
+        const { getUserIntegration } = require('../services/userIntegrationService');
+        const cfg = await getUserIntegration(req.user.id);
+        const cld = cfg?.cloudinary || {};
         return res.status(200).json({
             success: true,
-            cloudName,
-            apiKey,
-            hasApiKey: Boolean(apiKey),
-            hasApiSecret: Boolean(apiSecret),
+            enabled: Boolean(cld.enabled),
+            cloudName: cld.cloudName || '',
+            apiKey: cld.apiKey || '',
+            hasApiKey: Boolean(cld.apiKey),
+            hasApiSecret: Boolean(cld.apiSecret),
         });
     } catch (err) {
         return res.status(400).json({ success: false, error: err.message });
@@ -520,105 +521,48 @@ router.get('/cloudinary-config', attachUser, requirePagePermission('settings.clo
 
 router.post('/cloudinary-config', attachUser, requirePagePermission('settings.cloudinary'), async (req, res) => {
     try {
-        const { cloudName = '', apiKey = '', apiSecret = '' } = req.body || {};
-        const trimmedCloud = String(cloudName || '').trim();
-        const trimmedKey = String(apiKey || '').trim();
-        const trimmedSecret = String(apiSecret || '').trim();
-
-        if (trimmedCloud) process.env.CLOUDINARY_CLOUD_NAME = trimmedCloud;
-        if (trimmedKey) process.env.CLOUDINARY_API_KEY = trimmedKey;
-        if (trimmedSecret) process.env.CLOUDINARY_API_SECRET = trimmedSecret;
-
-        // Re-configure Cloudinary runtime SDK
-        const cloudinary = require('../config/cloudinary');
-        cloudinary.config({
-            cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-            api_key: process.env.CLOUDINARY_API_KEY,
-            api_secret: process.env.CLOUDINARY_API_SECRET,
-            secure: true,
+        const { saveUserCloudinaryConfig } = require('../services/userIntegrationService');
+        const { cloudName = '', apiKey = '', apiSecret = '', enabled = true } = req.body || {};
+        const saved = await saveUserCloudinaryConfig(req.user.id, {
+            enabled: Boolean(enabled),
+            cloudName,
+            apiKey,
+            apiSecret,
         });
-
-        // Persist to .env
-        try {
-            const envPath = path.resolve(process.cwd(), '.env');
-            if (fs.existsSync(envPath)) {
-                let envContent = fs.readFileSync(envPath, 'utf-8');
-                const updateOrAppend = (key, val) => {
-                    const regex = new RegExp(`^${key}=.*$`, 'm');
-                    if (regex.test(envContent)) {
-                        envContent = envContent.replace(regex, `${key}=${val}`);
-                    } else {
-                        envContent += `\n${key}=${val}`;
-                    }
-                };
-                if (trimmedCloud) updateOrAppend('CLOUDINARY_CLOUD_NAME', trimmedCloud);
-                if (trimmedKey) updateOrAppend('CLOUDINARY_API_KEY', trimmedKey);
-                if (trimmedSecret) updateOrAppend('CLOUDINARY_API_SECRET', trimmedSecret);
-                fs.writeFileSync(envPath, envContent.trim() + '\n', 'utf-8');
-            }
-        } catch (fsErr) {
-            console.warn('[CLOUDINARY-CONFIG] Could not update .env:', fsErr.message);
-        }
 
         return res.status(200).json({
             success: true,
-            cloudName: process.env.CLOUDINARY_CLOUD_NAME,
-            message: `Cloudinary configuration updated for "${process.env.CLOUDINARY_CLOUD_NAME}".`,
+            scope: 'user',
+            cloudName: saved.cloudName,
+            message: `Personal Cloudinary configuration saved for "${saved.cloudName || 'your account'}".`,
         });
     } catch (err) {
         return res.status(400).json({ success: false, error: err.message });
     }
 });
 
-// 5. Database Config GET & POST
-router.get('/db-config', attachUser, requirePagePermission('settings.custom_db'), (req, res) => {
+// 5. Database Config GET & POST (Per-user isolated config; never overwrites global .env)
+router.get('/db-config', attachUser, requirePagePermission('settings.custom_db'), async (req, res) => {
     try {
-        const factory = getDatabaseFactory();
-        const activeProvider = factory.resolveProvider();
-        const rawMongo = process.env.MONGODB_URI || '';
-        const rawMysql = process.env.MYSQL_URL || process.env.DATABASE_URL || '';
-        const mysqlHost = process.env.MYSQL_HOST || '';
-        const mysqlPort = process.env.MYSQL_PORT || '3306';
-        const mysqlDatabase = process.env.MYSQL_DATABASE || '';
-        const mysqlUser = process.env.MYSQL_USER || 'root';
-        const mysqlPassword = process.env.MYSQL_PASSWORD || '';
-        const mysqlMode = process.env.MYSQL_CONFIG_MODE || (mysqlHost ? 'params' : 'uri');
-
-        let computedMysqlUri = rawMysql;
-        let parsedParams = null;
-
-        const { buildMysqlUri, parseMysqlConnectionString } = getMysqlConnection();
-
-        if (rawMysql) {
-            try {
-                parsedParams = parseMysqlConnectionString(rawMysql);
-            } catch (_) {}
-        }
-        if (!computedMysqlUri && mysqlHost) {
-            try {
-                computedMysqlUri = buildMysqlUri({
-                    host: mysqlHost,
-                    port: mysqlPort,
-                    user: mysqlUser,
-                    password: mysqlPassword,
-                    database: mysqlDatabase,
-                });
-            } catch (_) {}
-        }
+        const { getUserIntegration } = require('../services/userIntegrationService');
+        const cfg = await getUserIntegration(req.user.id);
+        const db = cfg?.db || {};
+        const activeProvider = db.enabled ? (db.provider || 'mongo') : 'mongo';
 
         return res.status(200).json({
             success: true,
+            enabled: Boolean(db.enabled),
             activeProvider,
-            hasMongoConfig: Boolean(rawMongo),
-            hasMysqlConfig: Boolean(rawMysql || mysqlHost),
-            mongodbUri: rawMongo,
-            mysqlUri: rawMysql || computedMysqlUri || '',
-            mysqlMode,
-            mysqlHost: mysqlHost || parsedParams?.host || '127.0.0.1',
-            mysqlPort: mysqlPort || (parsedParams?.port ? String(parsedParams.port) : '3306'),
-            mysqlDatabase: mysqlDatabase || parsedParams?.database || '',
-            mysqlUser: mysqlUser || parsedParams?.user || 'root',
-            mysqlPassword: mysqlPassword || parsedParams?.password || '',
+            hasMongoConfig: Boolean(db.mongodbUri),
+            hasMysqlConfig: Boolean(db.mysqlUri || db.mysqlHost),
+            mongodbUri: db.mongodbUri || '',
+            mysqlUri: db.mysqlUri || '',
+            mysqlMode: db.mysqlMode || 'params',
+            mysqlHost: db.mysqlHost || '',
+            mysqlPort: db.mysqlPort || '3306',
+            mysqlDatabase: db.mysqlDatabase || '',
+            mysqlUser: db.mysqlUser || 'root',
+            mysqlPassword: db.mysqlPassword || '',
         });
     } catch (err) {
         return res.status(400).json({ success: false, error: err.message });
@@ -627,7 +571,9 @@ router.get('/db-config', attachUser, requirePagePermission('settings.custom_db')
 
 router.post('/db-config', attachUser, requirePagePermission('settings.custom_db'), async (req, res) => {
     try {
+        const { saveUserDbConfig } = require('../services/userIntegrationService');
         const {
+            enabled = true,
             provider = 'mongo',
             mongodbUri = '',
             mysqlUri = '',
@@ -640,88 +586,38 @@ router.post('/db-config', attachUser, requirePagePermission('settings.custom_db'
         } = req.body || {};
 
         const chosenProvider = provider === 'mysql' ? 'mysql' : 'mongo';
-
-        process.env.DATABASE_PROVIDER = chosenProvider;
-        if (mongodbUri && typeof mongodbUri === 'string') {
-            process.env.MONGODB_URI = mongodbUri.trim();
-        }
-
-        process.env.MYSQL_CONFIG_MODE = mysqlMode;
-        if (mysqlHost) process.env.MYSQL_HOST = String(mysqlHost).trim();
-        if (mysqlPort) process.env.MYSQL_PORT = String(mysqlPort).trim();
-        if (mysqlDatabase) process.env.MYSQL_DATABASE = String(mysqlDatabase).trim();
-        if (mysqlUser) process.env.MYSQL_USER = String(mysqlUser).trim();
-        if (mysqlPassword !== undefined) process.env.MYSQL_PASSWORD = String(mysqlPassword);
-
         let effectiveMysqlUri = String(mysqlUri || '').trim();
-        const { buildMysqlUri, parseMysqlConnectionString } = getMysqlConnection();
-        if (mysqlMode === 'params' && mysqlHost) {
-            effectiveMysqlUri = buildMysqlUri({
-                host: mysqlHost,
-                port: mysqlPort,
-                user: mysqlUser,
-                password: mysqlPassword,
-                database: mysqlDatabase,
-            });
-        } else if (effectiveMysqlUri) {
-            const parsed = parseMysqlConnectionString(effectiveMysqlUri);
-            if (parsed) {
-                if (parsed.host) process.env.MYSQL_HOST = parsed.host;
-                if (parsed.port) process.env.MYSQL_PORT = String(parsed.port);
-                if (parsed.user) process.env.MYSQL_USER = parsed.user;
-                if (parsed.password !== undefined) process.env.MYSQL_PASSWORD = parsed.password;
-                if (parsed.database) process.env.MYSQL_DATABASE = parsed.database;
-            }
+        const { buildMysqlUri } = getMysqlConnection();
+        if (mysqlMode === 'params' && mysqlHost && !effectiveMysqlUri) {
+            try {
+                effectiveMysqlUri = buildMysqlUri({
+                    host: mysqlHost,
+                    port: mysqlPort,
+                    user: mysqlUser,
+                    password: mysqlPassword,
+                    database: mysqlDatabase,
+                });
+            } catch (_) {}
         }
 
-        if (effectiveMysqlUri) {
-            process.env.MYSQL_URL = effectiveMysqlUri;
-        }
-
-        const factory = getDatabaseFactory();
-        factory.setActiveProvider(chosenProvider);
-
-        // Persist to .env
-        try {
-            const envPath = path.resolve(process.cwd(), '.env');
-            let envContent = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf-8') : '';
-            const updateOrAppend = (key, val) => {
-                const regex = new RegExp(`^${key}=.*$`, 'm');
-                if (regex.test(envContent)) {
-                    envContent = envContent.replace(regex, `${key}=${val}`);
-                } else {
-                    envContent += (envContent.length > 0 && !envContent.endsWith('\n') ? '\n' : '') + `${key}=${val}\n`;
-                }
-            };
-
-            updateOrAppend('DATABASE_PROVIDER', chosenProvider);
-            if (chosenProvider === 'mysql') {
-                process.env.DATABASE_PROVIDER = 'mysql';
-            }
-            if (mongodbUri) updateOrAppend('MONGODB_URI', mongodbUri.trim());
-            updateOrAppend('MYSQL_CONFIG_MODE', mysqlMode);
-            if (effectiveMysqlUri) updateOrAppend('MYSQL_URL', effectiveMysqlUri);
-            if (process.env.MYSQL_HOST) updateOrAppend('MYSQL_HOST', process.env.MYSQL_HOST);
-            if (process.env.MYSQL_PORT) updateOrAppend('MYSQL_PORT', process.env.MYSQL_PORT);
-            if (process.env.MYSQL_DATABASE) updateOrAppend('MYSQL_DATABASE', process.env.MYSQL_DATABASE);
-            if (process.env.MYSQL_USER) updateOrAppend('MYSQL_USER', process.env.MYSQL_USER);
-            if (process.env.MYSQL_PASSWORD !== undefined) updateOrAppend('MYSQL_PASSWORD', process.env.MYSQL_PASSWORD);
-
-            fs.writeFileSync(envPath, envContent.trim() + '\n', 'utf-8');
-        } catch (fsErr) {
-            console.warn('Could not update .env file:', fsErr);
-        }
-
-        try {
-            await factory.connectDatabase();
-        } catch (cErr) {
-            console.error(`Database reconnect on switch to ${chosenProvider} failed:`, cErr.message);
-        }
+        const saved = await saveUserDbConfig(req.user.id, {
+            enabled: Boolean(enabled),
+            provider: chosenProvider,
+            mongodbUri,
+            mysqlMode,
+            mysqlUri: effectiveMysqlUri,
+            mysqlHost,
+            mysqlPort,
+            mysqlDatabase,
+            mysqlUser,
+            mysqlPassword,
+        });
 
         return res.status(200).json({
             success: true,
-            activeProvider: chosenProvider,
-            message: `Database provider updated to ${chosenProvider.toUpperCase()}.`,
+            scope: 'user',
+            activeProvider: saved.provider,
+            message: `Personal ${chosenProvider.toUpperCase()} database configuration saved for your account.`,
         });
     } catch (err) {
         return res.status(400).json({ success: false, error: err.message });

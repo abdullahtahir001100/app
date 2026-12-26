@@ -30,6 +30,7 @@ import {
   Radio,
   Layers,
   Lock,
+  Cpu,
 } from "lucide-react";
 import { Suspense, useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
@@ -41,6 +42,7 @@ import { useSidebarCollapsed } from "@/hooks/use-sidebar-collapsed";
 import { unwrapDeviceBinaryFrame } from "@/lib/binary-frame";
 
 import Link from "next/link";
+import { toast } from "sonner";
 import { clearDeviceRegistryCache, gatewayClient } from "@/lib/gateway-client";
 import { JitterAudioPlayer } from "@/lib/jitter-audio-player";
 
@@ -289,13 +291,21 @@ function AppSidebarContent() {
   };
 
   const startTalk = async () => {
-    const target = listeningDeviceIdRef.current;
-    if (!target) return;
+    const target = listeningDeviceIdRef.current || selectedDeviceId;
+    if (!target) {
+      toast.error("Select a device first.");
+      return;
+    }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      toast.error("Microphone requires HTTPS or http://localhost:3000 (browsers block mic on plain HTTP LAN IP).");
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
       });
-      const ctx = new AudioContext({ sampleRate: 48000 });
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
       await ctx.resume();
       const source = ctx.createMediaStreamSource(stream);
       const processor = ctx.createScriptProcessor(4096, 1, 1);
@@ -321,8 +331,10 @@ function AppSidebarContent() {
       setIsTalking(true);
       dispatch("START_SPEAKER_PLAY", { sample_rate: ctx.sampleRate || 48000 }, target);
       setMicDropdownOpen(false);
-    } catch {
+    } catch (err: unknown) {
       stopTalk();
+      const msg = err instanceof Error ? err.message : "Microphone permission denied.";
+      toast.error(`Speak to PC failed: ${msg}`);
     }
   };
 
@@ -390,6 +402,7 @@ function AppSidebarContent() {
     { icon: Package, label: "Install Apps", href: "/apps", page: "apps" },
     { icon: Activity, label: "Usage", href: "/usage", page: "usage" },
     { icon: Phone, label: "Phone", href: "/phone", page: "phone" },
+    { icon: Cpu, label: "MCP", href: "/mcp-access", page: "mcp" },
   ];
 
   const adminMenuItems = can("admin")
@@ -400,6 +413,7 @@ function AppSidebarContent() {
       { icon: FileText, label: "Users", href: "/admin/users" },
       { icon: History, label: "Permissions", href: "/admin/permissions" },
       { icon: Eye, label: "Security", href: "/admin/security" },
+      { icon: Cpu, label: "Manage MCP", href: "/admin/mcp" },
       { icon: ScrollText, label: "Live Console", href: "/console" },
       { icon: Layers, label: "Architecture", href: "/architecture" },
     ]

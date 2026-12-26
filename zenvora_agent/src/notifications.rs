@@ -392,9 +392,216 @@ impl NotificationCapture {
         self.sync_wpn_database();
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    fn macos_nc_db_path() -> Option<std::path::PathBuf> {
+        if let Some(home) = dirs::home_dir() {
+            let modern = home
+                .join("Library")
+                .join("Group Containers")
+                .join("group.com.apple.usernoted")
+                .join("db2")
+                .join("db");
+            if modern.exists() {
+                return Some(modern);
+            }
+        }
+        if let Ok(out) = std::process::Command::new("getconf").arg("DARWIN_USER_DIR").output() {
+            if out.status.success() {
+                let base = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                let legacy = std::path::PathBuf::from(base).join("com.apple.notificationcenter/db2/db");
+                if legacy.exists() {
+                    return Some(legacy);
+                }
+            }
+        }
+        None
+    }
+
+    #[cfg(target_os = "macos")]
+    fn extract_plist_string(xml: &str, key_name: &str) -> String {
+        let needle = format!("<key>{}</key>", key_name);
+        let Some(pos) = xml.find(&needle) else {
+            return String::new();
+        };
+        let rest = &xml[pos + needle.len()..];
+        let Some(s_start) = rest.find("<string>") else {
+            return String::new();
+        };
+        let after_start = &rest[s_start + 8..];
+        let Some(s_end) = after_start.find("</string>") else {
+            return String::new();
+        };
+        after_start[..s_end]
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .trim()
+            .to_string()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn parse_macos_bplist(bytes: &[u8]) -> Option<(String, String, String)> {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("plutil")
+            .args(["-convert", "xml1", "-o", "-", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(bytes);
+        }
+        let out = child.wait_with_output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let xml = String::from_utf8_lossy(&out.stdout);
+        let app = Self::extract_plist_string(&xml, "app");
+        let titl = Self::extract_plist_string(&xml, "titl");
+        let subt = Self::extract_plist_string(&xml, "subt");
+        let body = Self::extract_plist_string(&xml, "body");
+        let title = match (titl.is_empty(), subt.is_empty()) {
+            (false, false) => format!("{} — {}", titl, subt),
+            (false, true) => titl,
+            (true, false) => subt,
+            (true, true) => String::new(),
+        };
+        if title.is_empty() && body.is_empty() {
+            return None;
+        }
+        Some((app, title, body))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn clean_macos_app_id(raw: &str) -> String {
+        let lower = raw.to_lowercase();
+        if lower.contains("whatsapp") {
+            return "WhatsApp".to_string();
+        }
+        if lower.contains("telegram") {
+            return "Telegram".to_string();
+        }
+        if lower.contains("slack") {
+            return "Slack".to_string();
+        }
+        if lower.contains("discord") {
+            return "Discord".to_string();
+        }
+        if lower.contains("mail") {
+            return "Mail".to_string();
+        }
+        if lower.contains("messages") || lower.contains("mobilesms") {
+            return "Messages".to_string();
+        }
+        if lower.contains("safari") {
+            return "Safari".to_string();
+        }
+        if lower.contains("chrome") {
+            return "Chrome".to_string();
+        }
+        raw.rsplit('.').next().unwrap_or("macOS").to_string()
+    }
+
+    #[cfg(target_os = "macos")]
     pub fn sync_notifications(&self) {
-        // Ready for system notifications
+        let Some(db_path) = Self::macos_nc_db_path() else {
+            return;
+        };
+        let wal_path = std::path::PathBuf::from(format!("{}-wal", db_path.display()));
+        let check_mtime = std::fs::metadata(&wal_path)
+            .or_else(|_| std::fs::metadata(&db_path))
+            .ok()
+            .and_then(|m| m.modified().ok());
+
+        {
+            let mut prev = self.last_wpn_mtime.lock().unwrap();
+            if *prev == check_mtime && *self.last_wpn_id.lock().unwrap() > 0 {
+                return;
+            }
+            *prev = check_mtime;
+        }
+
+        let temp_db = std::env::temp_dir().join("zenvora_nc_db.sqlite");
+        if let Err(e) = std::fs::copy(&db_path, &temp_db) {
+            // Avoid spamming EPERM or spawning heavy `log show` every 3s
+            let mut last_err_id = self.last_notification_id.lock().unwrap();
+            let now_bucket = (chrono::Local::now().timestamp() / 60) as u32;
+            if *last_err_id != now_bucket {
+                *last_err_id = now_bucket;
+                eprintln!("[NOTIFICATIONS] Failed to copy macOS Notification DB ({}): {}", db_path.display(), e);
+            }
+            return;
+        }
+        for ext in ["-wal", "-shm"] {
+            let src = std::path::PathBuf::from(format!("{}{}", db_path.display(), ext));
+            let dst = std::path::PathBuf::from(format!("{}{}", temp_db.display(), ext));
+            if src.exists() {
+                let _ = std::fs::copy(src, dst);
+            }
+        }
+
+        if let Ok(conn) = rusqlite::Connection::open_with_flags(
+            &temp_db,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        ) {
+            let mut last_id = self.last_wpn_id.lock().unwrap();
+            let initial = *last_id == 0;
+            let sql = if initial {
+                "SELECT r.rec_id, COALESCE(a.identifier, ''), r.data, COALESCE(r.delivered_date, r.request_date, 0) FROM record r LEFT JOIN app a ON r.app_id = a.app_id ORDER BY r.rec_id DESC LIMIT 25"
+            } else {
+                "SELECT r.rec_id, COALESCE(a.identifier, ''), r.data, COALESCE(r.delivered_date, r.request_date, 0) FROM record r LEFT JOIN app a ON r.app_id = a.app_id WHERE r.rec_id > ?1 ORDER BY r.rec_id ASC LIMIT 50"
+            };
+
+            let mut rows_vec: Vec<(i64, String, Vec<u8>, f64)> = Vec::new();
+            if let Ok(mut stmt) = conn.prepare(sql) {
+                let mapper = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(i64, String, Vec<u8>, f64)> {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                };
+                if initial {
+                    if let Ok(iter) = stmt.query_map([], mapper) {
+                        rows_vec = iter.filter_map(|r| r.ok()).collect();
+                        rows_vec.reverse();
+                    }
+                } else if let Ok(iter) = stmt.query_map([*last_id], mapper) {
+                    rows_vec = iter.filter_map(|r| r.ok()).collect();
+                }
+            }
+
+            for (rec_id, app_ident, data, apple_ts) in rows_vec {
+                if rec_id > *last_id {
+                    *last_id = rec_id;
+                }
+                if let Some((plist_app, title, message)) = Self::parse_macos_bplist(&data) {
+                    let raw_app = if plist_app.is_empty() { &app_ident } else { &plist_app };
+                    let app = Self::clean_macos_app_id(raw_app);
+                    let unix_ts = (apple_ts + 978307200.0) as i64;
+                    let ts_str = chrono::DateTime::from_timestamp(unix_ts, 0)
+                        .map(|dt| dt.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S").to_string())
+                        .unwrap_or_else(|| Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
+                    self.add_notification(SystemNotification {
+                        app,
+                        title: if title.is_empty() { "Notification".to_string() } else { title },
+                        message,
+                        timestamp: ts_str,
+                        icon: String::new(),
+                        category: "macos".to_string(),
+                    });
+                }
+            }
+        }
+
+        let _ = std::fs::remove_file(&temp_db);
+        let _ = std::fs::remove_file(format!("{}-wal", temp_db.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", temp_db.display()));
+    }
+
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    pub fn sync_notifications(&self) {
+        // Ready for Linux system notifications
     }
 
     #[cfg(windows)]

@@ -36,7 +36,6 @@ import { MicPanel } from "@/components/cockpit/mic-panel";
 import { PremiumGate } from "@/components/premium-card";
 import { FullPageLoader } from "@/components/full-page-loader";
 import { useFeatureAccess } from "@/hooks/use-feature-access";
-import { PeerStatusBadge } from "@/components/peer-status-badge";
 import { PeerDirectTransport } from "@/lib/peer-direct-transport";
 import { AiPilotModal } from "@/components/cockpit/ai-pilot-modal";
 
@@ -100,6 +99,7 @@ export default function ScreenPage() {
   const {
     isConnected,
     devices: deviceOptions,
+    devicesLoading,
     dispatch: gatewayDispatch,
     refreshDevices,
     resolveTarget,
@@ -177,29 +177,6 @@ export default function ScreenPage() {
   const [clickRipple, setClickRipple] = useState<{ x: number; y: number; id: number } | null>(null);
   const rippleIdRef = useRef(0);
 
-  // Stable link light: green live/online, amber connecting, red only when truly offline.
-  const linkState = useMemo<"online" | "connecting" | "offline">(() => {
-    if (hasLiveFrame || agentOnline) return "online";
-    if (!isConnected || isStreaming || !selectedDevice || deviceOptions.length === 0) {
-      return "connecting";
-    }
-    return "offline";
-  }, [
-    hasLiveFrame,
-    agentOnline,
-    isConnected,
-    isStreaming,
-    selectedDevice,
-    deviceOptions.length,
-  ]);
-
-  const linkDotClass =
-    linkState === "online"
-      ? "bg-emerald-500 animate-pulse"
-      : linkState === "connecting"
-        ? "bg-amber-400 animate-pulse"
-        : "bg-rose-500";
-
   const streamQualityRef = useRef<StreamQuality>(streamQuality);
   const streamFpsRef = useRef<number>(streamFps);
 
@@ -209,6 +186,35 @@ export default function ScreenPage() {
 
   const selectedDeviceOption =
     deviceOptions.find((opt) => opt.value === selectedDevice) || null;
+
+  const isLinkHealthy =
+    isConnected &&
+    Boolean(selectedDevice) &&
+    (agentOnline || selectedDeviceOption?.status === "online" || detectedDisplays.length > 0);
+
+  // Link light: purple fast/smooth frames, orange slow/buffering, green WS/TCP healthy, red disturbed/offline.
+  const linkState = useMemo<"streaming" | "slow" | "online" | "offline">(() => {
+    if (hasLiveFrame) {
+      const fpsNum = Number(measuredFps) || 0;
+      const isSlow = frameLagMs > 2500 || (fpsNum > 0 && fpsNum < 3);
+      return isSlow ? "slow" : "streaming";
+    }
+    if (isStreaming) return "slow";
+    // While initial gateway/device list is still loading on page refresh, stay green/connecting instead of flashing red.
+    if (!isConnected || devicesLoading || !selectedDevice) {
+      return "online";
+    }
+    return isLinkHealthy ? "online" : "offline";
+  }, [hasLiveFrame, measuredFps, frameLagMs, isStreaming, isConnected, devicesLoading, selectedDevice, isLinkHealthy]);
+
+  const linkDotClass =
+    linkState === "streaming"
+      ? "bg-purple-500 animate-pulse"
+      : linkState === "slow"
+        ? "bg-orange-500 animate-pulse"
+        : linkState === "online"
+          ? "bg-emerald-500 animate-pulse"
+          : "bg-rose-500";
 
   useEffect(() => {
     streamQualityRef.current = streamQuality;
@@ -389,13 +395,14 @@ export default function ScreenPage() {
     dispatchControl("STOP_SCREEN_STREAM", {});
     resetPreview();
     setIsStreaming(false);
+    void refreshDevices(true);
     try {
       sessionStorage.setItem("zenvora_screen_streaming", "0");
     } catch {
       // ignore
     }
     setCommandStatus("Remote desktop stopped.");
-  }, [dispatchControl, resetPreview]);
+  }, [dispatchControl, resetPreview, refreshDevices]);
 
   // If media socket comes back while user still wants stream, nudge agent once.
   const wasMediaReadyRef = useRef(false);
@@ -762,115 +769,109 @@ export default function ScreenPage() {
     <div className="flex h-screen bg-background">
       {!isFullscreen && <AppSidebar />}
 
-      <main className={`flex flex-1 flex-col min-h-0 ${isFullscreen ? "w-screen" : "sidebar-aware-main"}`}>
-        {/* Header toolbar — matches dashboard / camera pages */}
-        <div className="border-b border-border bg-card/80 backdrop-blur px-4 py-3 lg:px-8 z-20">
-          <div className="flex flex-wrap items-center gap-3">
+      <main className={`flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden ${isFullscreen ? "w-screen" : "sidebar-aware-main"}`}>
+        {/* Header toolbar */}
+        <div className="border-b border-border bg-card/80 backdrop-blur px-4 py-3 lg:px-6 z-20">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <h1 className="text-xl lg:text-2xl font-display tracking-tight flex items-center gap-2">
+              <h1 className="text-lg lg:text-xl font-display tracking-tight flex items-center gap-2 shrink-0">
                 Remote Desktop
                 <span
                   className={`h-2.5 w-2.5 rounded-full shrink-0 ${linkDotClass}`}
                 />
               </h1>
+
+              <div className="min-w-[200px] w-56 sm:w-64">
+                <Select<DeviceOption, false>
+                  instanceId="screen-device-dropdown"
+                  value={selectedDeviceOption}
+                  onChange={(option) => {
+                    if (!option) return;
+                    stopStream();
+                    setSelectedDevice(option.value);
+                    selectedDeviceRef.current = option.value;
+                    setActiveDisplay("");
+                    activeDisplayRef.current = "";
+                  }}
+                  options={deviceOptions}
+                  className="text-sm"
+                  classNamePrefix="react-select"
+                  placeholder="Select agent..."
+                  isDisabled={deviceOptions.length === 0}
+                />
+              </div>
             </div>
 
-            <div className="min-w-[180px] flex-1 max-w-xs">
-              <Select<DeviceOption, false>
-                instanceId="screen-device-dropdown"
-                value={selectedDeviceOption}
-                onChange={(option) => {
-                  if (!option) return;
-                  stopStream();
-                  setSelectedDevice(option.value);
-                  selectedDeviceRef.current = option.value;
-                  setActiveDisplay("");
-                  activeDisplayRef.current = "";
-                }}
-                options={deviceOptions}
-                className="text-sm"
-                classNamePrefix="react-select"
-                placeholder="Select agent..."
-                isDisabled={deviceOptions.length === 0}
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                disabled={!canControl || isStreaming}
+                onClick={() => void probeAndStream()}
+                className="gap-1.5"
+              >
+                <Power className="h-3.5 w-3.5" /> Connect
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!isStreaming}
+                onClick={stopStream}
+                className="gap-1.5 border-border"
+              >
+                <X className="h-3.5 w-3.5" /> Stop
+              </Button>
+              <Button
+                size="sm"
+                variant={controlEnabled ? "default" : "outline"}
+                onClick={() => setControlEnabled((v) => !v)}
+                className={`gap-1.5 ${controlEnabled ? "bg-foreground text-background hover:bg-foreground/90" : "border-border"}`}
+              >
+                <MousePointer2 className="h-3.5 w-3.5" />
+                {controlEnabled ? "Control ON" : "Control OFF"}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!selectedDevice}
+                onClick={() => setShowAiPilot(true)}
+                className="gap-1.5 border-border"
+              >
+                <Sparkles className="h-3.5 w-3.5" /> AI Pilot
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setShowPanel((v) => !v)}
+                className="border-border"
+                title={showPanel ? "Hide controls" : "Show controls"}
+              >
+                {showPanel ? <Minimize2 className="h-3.5 w-3.5" /> : <Settings className="h-3.5 w-3.5" />}
+              </Button>
+              <Button size="sm" variant="outline" onClick={toggleFullscreen} className="border-border" title="Toggle fullscreen">
+                <Maximize2 className="h-3.5 w-3.5" />
+              </Button>
             </div>
-
-            <PeerStatusBadge deviceId={selectedDevice} localIp={selectedDeviceOption?.localIp} webrtcState={webrtcState} />
-
-            <Button
-              size="sm"
-              disabled={!canControl || isStreaming}
-              onClick={() => void probeAndStream()}
-              className="gap-1.5"
-            >
-              <Power className="h-3.5 w-3.5" /> Connect
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!isStreaming}
-              onClick={stopStream}
-              className="gap-1.5 border-border"
-            >
-              <X className="h-3.5 w-3.5" /> Stop
-            </Button>
-            <Button
-              size="sm"
-              variant={controlEnabled ? "default" : "outline"}
-              onClick={() => setControlEnabled((v) => !v)}
-              className={`gap-1.5 ${controlEnabled ? "bg-foreground text-background hover:bg-foreground/90" : "border-border"}`}
-            >
-              <MousePointer2 className="h-3.5 w-3.5" />
-              {controlEnabled ? "Control ON" : "Control OFF"}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!selectedDevice}
-              onClick={() => setShowAiPilot(true)}
-              className="gap-1.5 border-purple-500/30 text-purple-600 dark:text-purple-400 bg-purple-500/10 hover:bg-purple-500/20 font-medium"
-            >
-              <Sparkles className="h-3.5 w-3.5 animate-pulse" /> AI Pilot
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setShowPanel((v) => !v)}
-              className="border-border"
-            >
-              {showPanel ? <Minimize2 className="h-3.5 w-3.5" /> : <Settings className="h-3.5 w-3.5" />}
-            </Button>
-            <Button size="sm" variant="outline" onClick={toggleFullscreen} className="border-border">
-              <Maximize2 className="h-3.5 w-3.5" />
-            </Button>
           </div>
 
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <p className="text-xs text-muted-foreground font-mono truncate flex-1 min-w-[12rem]">{commandStatus}</p>
-            {isUdpConnected ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shadow-[0_0_12px_rgba(16,185,129,0.2)]">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                ⚡ WebRTC UDP (Ultra-Fast)
-              </span>
-            ) : webrtcState === "connecting" ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-400 border border-amber-500/30">
-                <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-ping" />
-                Negotiating WebRTC UDP…
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-secondary text-muted-foreground border border-border">
-                WebSocket Transport
-              </span>
-            )}
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground font-mono">
+            <p className="truncate flex-1 min-w-[12rem]">{commandStatus}</p>
+            <span>
+              {isUdpConnected
+                ? "Transport: WebRTC UDP"
+                : webrtcState === "connecting"
+                  ? "Transport: Negotiating WebRTC UDP…"
+                  : "Transport: WebSocket"}
+              {selectedDeviceOption?.localIp ? ` · LAN: ${selectedDeviceOption.localIp}` : ""}
+            </span>
           </div>
         </div>
 
-        <div className="flex flex-1 min-h-0 p-4 lg:p-6 gap-4 lg:gap-6">
+        <div className="flex flex-1 min-h-0 p-4 lg:p-6 gap-4 lg:gap-5">
           {/* Stream stage */}
-          <div className="flex flex-1 min-w-0 min-h-0">
+          <div className="flex flex-1 flex-col min-w-0 min-h-0 gap-2">
             <div
               ref={containerRef}
-              className="relative flex flex-1 items-center justify-center overflow-hidden rounded-2xl border border-border bg-black shadow-2xl"
+              className="relative flex flex-1 items-center justify-center overflow-hidden rounded-xl border border-border bg-black shadow-lg"
             >
             <canvas
               ref={canvasRef}
@@ -929,40 +930,37 @@ export default function ScreenPage() {
                 <p className="text-xs text-white/50 font-mono">{commandStatus}</p>
               </div>
             )}
+            </div>
 
             {hasLiveFrame && (
-              <>
-                <div className="absolute top-4 right-4 z-30 flex items-center gap-2">
-                  <div className="rounded-full bg-red-600/90 px-3 py-1 text-xs font-mono font-bold text-white">
-                    LIVE • {measuredFps} FPS
-                  </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs font-mono text-muted-foreground">
+                <div className="flex items-center gap-3">
+                  <span className="font-semibold text-foreground">LIVE · {measuredFps} FPS</span>
+                  <span>
+                    {telemetry.resolution} · {telemetry.displayName} · {frameCount} frames
+                    {frameLagMs > 300 ? ` · ${Math.round(frameLagMs)}ms lag` : ""}
+                  </span>
                   {isLowBandwidth && (
-                    <div className="rounded-full bg-amber-500/90 px-3 py-1 text-xs font-mono font-bold text-white flex items-center gap-1.5 animate-pulse">
-                      <span className="h-1.5 w-1.5 rounded-full bg-white/80" />
+                    <span className="text-amber-500">
                       Low Bandwidth{autoDowngraded ? " (Auto Saver)" : ""}
-                    </div>
+                    </span>
                   )}
                 </div>
-                <div className="absolute bottom-4 left-4 z-30 rounded-full bg-black/60 px-3 py-1 text-xs font-mono text-white backdrop-blur-sm">
-                  {telemetry.resolution} • {telemetry.displayName} • {frameCount} frames{frameLagMs > 300 ? ` • ${Math.round(frameLagMs)}ms lag` : ""}
-                </div>
                 {controlEnabled && (
-                  <div className={`absolute bottom-4 right-4 z-30 rounded-full px-3 py-1 text-xs font-mono text-white flex items-center gap-1 ${
-                    isFrameStale ? "bg-amber-600/85" : "bg-emerald-600/85"
-                  }`}>
-                    <Keyboard className="h-3 w-3" /> {isFrameStale ? "Controls throttled" : "Click to type"}
-                  </div>
+                  <span className="flex items-center gap-1.5 text-foreground">
+                    <Keyboard className="h-3.5 w-3.5" />
+                    {isFrameStale ? "Controls throttled" : "Click canvas to type"}
+                  </span>
                 )}
-              </>
+              </div>
             )}
-            </div>
           </div>
 
           {/* Side panel */}
           {showPanel && (
-            <aside className="w-72 shrink-0 space-y-4 overflow-y-auto">
-              <Card className="p-4 border border-border bg-card">
-                <div className="flex items-center gap-2 mb-3">
+            <aside className="w-64 xl:w-72 shrink-0 space-y-3 overflow-y-auto pr-0.5">
+              <Card className="p-3.5 border border-border bg-card">
+                <div className="flex items-center gap-2 mb-2.5">
                   <Sparkles className="h-4 w-4 text-muted-foreground" />
                   <Label className="text-sm font-semibold">Network Speed & Quality</Label>
                 </div>
@@ -985,13 +983,13 @@ export default function ScreenPage() {
                 </div>
               </Card>
 
-              <Card className="p-4 border border-border bg-card">
-                <div className="flex items-center justify-between mb-3">
+              <Card className="p-3.5 border border-border bg-card">
+                <div className="flex items-center justify-between mb-2.5">
                   <div className="flex items-center gap-2">
                     <RefreshCw className="h-4 w-4 text-muted-foreground" />
                     <Label className="text-sm font-semibold">Frame Rate (FPS)</Label>
                   </div>
-                  <span className="text-xs font-mono font-bold text-emerald-500">{streamFps} FPS</span>
+                  <span className="text-xs font-mono font-semibold text-foreground">{streamFps} FPS</span>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
                   {FPS_OPTIONS.map((fps) => (
@@ -1009,13 +1007,13 @@ export default function ScreenPage() {
                     </button>
                   ))}
                 </div>
-                <p className="text-[10px] text-muted-foreground mt-2.5 font-mono">
-                  💡 Choose 5-8 FPS for slow/mobile internet to eliminate freezing & disconnects.
+                <p className="text-[11px] text-muted-foreground mt-2">
+                  Use 5–8 FPS on slower connections to prevent freezing.
                 </p>
               </Card>
 
-              <Card className="p-4 border border-border bg-card space-y-4">
-                <p className="text-xs uppercase tracking-widest text-muted-foreground font-mono">Displays</p>
+              <Card className="p-3.5 border border-border bg-card space-y-3.5">
+                <p className="text-xs uppercase tracking-widest text-muted-foreground font-mono">Displays & Audio</p>
                 {detectedDisplays.length === 0 ? (
                   <Button
                     size="sm"
@@ -1026,24 +1024,26 @@ export default function ScreenPage() {
                       dispatchControl("LIST_DISPLAYS");
                     }}
                   >
-                    <RefreshCw className="h-3.5 w-3.5 mr-1" /> Scan Displays
+                    <RefreshCw className="h-3.5 w-3.5 mr-1.5" /> Scan Displays
                   </Button>
                 ) : (
-                  detectedDisplays.map((display) => (
-                    <button
-                      key={display.id}
-                      type="button"
-                      onClick={() => handleDisplaySwitch(display.id, display.index)}
-                      className={`w-full rounded-lg border px-3 py-2 text-left text-sm transition ${
-                        activeDisplay === display.id
-                          ? "border-foreground bg-accent/20"
-                          : "border-border hover:border-foreground/40"
-                      }`}
-                    >
-                      <div className="font-medium">{display.label}</div>
-                      <div className="text-xs text-muted-foreground">{display.resolution}</div>
-                    </button>
-                  ))
+                  <div className="space-y-1.5">
+                    {detectedDisplays.map((display) => (
+                      <button
+                        key={display.id}
+                        type="button"
+                        onClick={() => handleDisplaySwitch(display.id, display.index)}
+                        className={`w-full rounded-lg border px-3 py-2 text-left text-sm transition ${
+                          activeDisplay === display.id
+                            ? "border-foreground bg-accent/20"
+                            : "border-border hover:border-foreground/40"
+                        }`}
+                      >
+                        <div className="font-medium">{display.label}</div>
+                        <div className="text-xs text-muted-foreground">{display.resolution}</div>
+                      </button>
+                    ))}
+                  </div>
                 )}
 
                 <CustomSlider
@@ -1065,14 +1065,13 @@ export default function ScreenPage() {
                   unit="%"
                 />
 
-                <div className="space-y-2 pt-2 border-t border-border">
-                  <div className="flex items-center gap-2 mb-1">
+                <div className="space-y-2 pt-3 border-t border-border">
+                  <div className="flex items-center gap-2">
                     <Mic className="h-3.5 w-3.5 text-muted-foreground" />
-                    <Label className="text-sm font-semibold">Remote microphone</Label>
+                    <Label className="text-sm font-semibold">Remote Microphone</Label>
                   </div>
-                  <p className="text-[10px] text-muted-foreground">
-                    Listen sources: mic + system audio (videos). Speak to PC = tumhari awaaz
-                    victim speakers pe. PC Speaker Volume = system volume.
+                  <p className="text-[11px] text-muted-foreground">
+                    Listen to mic + system audio, or speak to remote speakers.
                   </p>
                   {selectedDevice ? (
                     <div className="rounded-lg border border-border bg-background/60">
@@ -1087,7 +1086,7 @@ export default function ScreenPage() {
                   )}
                 </div>
 
-                <div className="space-y-2 pt-2 border-t border-border">
+                <div className="space-y-1.5 pt-3 border-t border-border">
                   <Button
                     size="sm"
                     variant="outline"
@@ -1121,7 +1120,7 @@ export default function ScreenPage() {
                 </div>
               </Card>
 
-              <Card className="p-4 border border-border bg-card/60 text-xs text-muted-foreground space-y-2">
+              <Card className="p-3.5 border border-border bg-card/60 text-xs text-muted-foreground space-y-2">
                 <div className="flex justify-between">
                   <span>Status</span>
                   <span className="font-mono text-foreground">{telemetry.status}</span>
@@ -1134,7 +1133,7 @@ export default function ScreenPage() {
                   <span>Target FPS</span>
                   <span className="font-mono">{telemetry.fps}</span>
                 </div>
-                <div className="flex items-center gap-1 pt-1 text-[11px]">
+                <div className="flex items-center gap-1.5 pt-1 text-[11px]">
                   <Volume2 className="h-3 w-3 shrink-0" />
                   <span>Mouse + keyboard control on the canvas</span>
                 </div>

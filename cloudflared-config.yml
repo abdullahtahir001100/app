@@ -1,0 +1,17 @@
+# Cloudflare Tunnel configuration for Zenvora / abdullahtahir-app
+# Quick Tunnel (no account needed):
+#   cloudflared tunnel --url http://localhost:3000
+#
+# Named Tunnel (replace <TUNNEL_ID> and hostname):
+#   cloudflared tunnel --config cloudflared-config.yml run
+
+tunnel: <TUNNEL_ID>
+credentials-file: ~/.cloudflared/<TUNNEL_ID>.json
+
+ingress:
+  - hostname: app.yourdomain.com
+    service: http://127.0.0.1:3000
+    originRequest:
+      noTLSVerify: true
+      httpHostHeader: localhost:3000
+  - service: http_status:404

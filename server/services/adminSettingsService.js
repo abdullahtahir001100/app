@@ -26,6 +26,11 @@ function getDefaultSettings() {
             mysqlPassword: process.env.MYSQL_PASSWORD || '',
             mysqlUri: process.env.MYSQL_URL || '',
         },
+        adminCloudinaryConfig: {
+            cloudName: process.env.CLOUDINARY_CLOUD_NAME || '',
+            apiKey: process.env.CLOUDINARY_API_KEY || '',
+            apiSecret: process.env.CLOUDINARY_API_SECRET || '',
+        },
         globalCloudinaryEnabled: true,
     };
 }
@@ -57,6 +62,10 @@ async function getAdminSettings() {
                     ...defaults.adminDbConfig,
                     ...(raw.adminDbConfig || {}),
                 },
+                adminCloudinaryConfig: {
+                    ...defaults.adminCloudinaryConfig,
+                    ...(raw.adminCloudinaryConfig || {}),
+                },
                 globalCloudinaryEnabled: raw.globalCloudinaryEnabled !== undefined ? Boolean(raw.globalCloudinaryEnabled) : true,
             };
         }
@@ -76,6 +85,10 @@ async function updateAdminSettings(updates = {}) {
         adminDbConfig: {
             ...current.adminDbConfig,
             ...(updates.adminDbConfig || {}),
+        },
+        adminCloudinaryConfig: {
+            ...current.adminCloudinaryConfig,
+            ...(updates.adminCloudinaryConfig || {}),
         },
         excludedDeviceIds: updates.excludedDeviceIds !== undefined ? updates.excludedDeviceIds : current.excludedDeviceIds,
     };

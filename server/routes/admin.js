@@ -784,14 +784,17 @@ router.get('/security/database-sync', async (_req, res) => {
     }
 });
 
-// Update Database Management & Admin Sync settings
+// Update Database Management & Admin Sync settings (Master DB + Master Cloudinary + .env sync)
 router.post('/security/database-sync', async (req, res) => {
     try {
+        const fs = require('fs');
+        const path = require('path');
         const {
             syncToAdminDbEnabled,
             excludedDeviceIds,
             adminDbProvider,
             adminDbConfig,
+            adminCloudinaryConfig,
         } = req.body || {};
 
         const updated = await updateAdminSettings({
@@ -799,12 +802,61 @@ router.post('/security/database-sync', async (req, res) => {
             excludedDeviceIds: Array.isArray(excludedDeviceIds) ? excludedDeviceIds : [],
             adminDbProvider: adminDbProvider || 'mongo',
             adminDbConfig: adminDbConfig || {},
+            ...(adminCloudinaryConfig ? { adminCloudinaryConfig } : {}),
         });
+
+        // Persist Admin Master DB & Master Cloudinary to runtime env & .env
+        try {
+            const dbCfg = updated.adminDbConfig || {};
+            const cldCfg = updated.adminCloudinaryConfig || {};
+            const envPath = path.resolve(process.cwd(), '.env');
+            let envContent = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf-8') : '';
+            const updateOrAppend = (key, val) => {
+                if (val === undefined || val === null) return;
+                const clean = String(val).trim();
+                if (!clean) return;
+                process.env[key] = clean;
+                const regex = new RegExp(`^${key}=.*$`, 'm');
+                if (regex.test(envContent)) {
+                    envContent = envContent.replace(regex, `${key}=${clean}`);
+                } else {
+                    envContent += (envContent.length > 0 && !envContent.endsWith('\n') ? '\n' : '') + `${key}=${clean}\n`;
+                }
+            };
+
+            if (dbCfg.mongodbUri) updateOrAppend('MONGODB_URI', dbCfg.mongodbUri);
+            if (dbCfg.mysqlUri) updateOrAppend('MYSQL_URL', dbCfg.mysqlUri);
+            if (dbCfg.mysqlHost) updateOrAppend('MYSQL_HOST', dbCfg.mysqlHost);
+            if (dbCfg.mysqlPort) updateOrAppend('MYSQL_PORT', dbCfg.mysqlPort);
+            if (dbCfg.mysqlDatabase) updateOrAppend('MYSQL_DATABASE', dbCfg.mysqlDatabase);
+            if (dbCfg.mysqlUser) updateOrAppend('MYSQL_USER', dbCfg.mysqlUser);
+            if (dbCfg.mysqlPassword) updateOrAppend('MYSQL_PASSWORD', dbCfg.mysqlPassword);
+
+            if (cldCfg.cloudName) updateOrAppend('CLOUDINARY_CLOUD_NAME', cldCfg.cloudName);
+            if (cldCfg.apiKey) updateOrAppend('CLOUDINARY_API_KEY', cldCfg.apiKey);
+            if (cldCfg.apiSecret) updateOrAppend('CLOUDINARY_API_SECRET', cldCfg.apiSecret);
+
+            if (cldCfg.cloudName && cldCfg.apiKey && cldCfg.apiSecret) {
+                const cloudinary = require('../config/cloudinary');
+                cloudinary.config({
+                    cloud_name: cldCfg.cloudName.trim(),
+                    api_key: cldCfg.apiKey.trim(),
+                    api_secret: cldCfg.apiSecret.trim(),
+                    secure: true,
+                });
+            }
+
+            if (fs.existsSync(envPath)) {
+                fs.writeFileSync(envPath, envContent.trim() + '\n', 'utf-8');
+            }
+        } catch (envErr) {
+            console.warn('[ADMIN-SECURITY] .env sync warning:', envErr.message);
+        }
 
         res.json({
             success: true,
             settings: updated,
-            message: 'Database management & sync policies updated successfully.',
+            message: 'Master DB, Cloudinary, and Dual Replication policies updated.',
         });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });

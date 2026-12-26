@@ -335,11 +335,11 @@ export default function UsagePage() {
           <div>
             <h1 className="text-2xl font-semibold">Usage</h1>
             <p className="text-sm text-muted-foreground">
-              Click an app for history & activity. Agent AI can heal collectors from here.
+              Click an app for history &amp; activity.
             </p>
           </div>
           <div className="flex gap-2 items-center">
-            <Button
+            {/* <Button
               variant="outline"
               size="sm"
               disabled={aiBusy || !selectedDevice}
@@ -351,7 +351,7 @@ export default function UsagePage() {
               }
             >
               {aiBusy ? "AI working…" : "AI heal agent"}
-            </Button>
+            </Button> */}
             <div className="w-72">
               <Select
                 options={(deviceOptions || []).map((d) => ({
@@ -389,7 +389,7 @@ export default function UsagePage() {
               <Lock className="w-3 h-3 text-amber-500 shrink-0" />
             )}
           </button>
-          <button
+          {/* <button
             className={`px-4 py-2 rounded-md text-sm flex items-center gap-1.5 ${tab === "3d" ? "bg-emerald-600 text-white font-medium shadow-sm" : "bg-muted text-muted-foreground hover:text-foreground"}`}
             onClick={() => setTab("3d")}
           >
@@ -397,7 +397,7 @@ export default function UsagePage() {
             {!threeDAccess.allowed && !threeDAccess.loading && (
               <Lock className="w-3 h-3 text-amber-500 shrink-0" />
             )}
-          </button>
+          </button> */}
         </div>
 
         {loading && <p className="text-sm text-muted-foreground">Loading usage…</p>}

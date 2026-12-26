@@ -221,7 +221,7 @@ async function getDeviceOptions(userId = null, opts = {}) {
         allDevices = await getMysqlAdapter().listDevices(seeAll ? {} : { userId });
     } else {
         allDevices = await Device.find(query)
-            .select('deviceId hostname platform localIp publicIp battery storage lastSeen lastAndroidBeatAt network username userId')
+            .select('deviceId hostname platform localIp publicIp clientPort agentVersion battery storage lastSeen lastAndroidBeatAt network username userId latitude longitude country region city isp timezone osVersion architecture cpu ram')
             .sort({ lastSeen: -1 })
             .lean()
             .maxTimeMS(2500);
@@ -239,6 +239,8 @@ async function getDeviceOptions(userId = null, opts = {}) {
             platform: device.platform && device.platform !== 'unknown' ? device.platform : '',
             localIp: device.localIp || '',
             publicIp: device.publicIp || '',
+            clientPort: typeof device.clientPort === 'number' ? device.clientPort : 0,
+            agentVersion: device.agentVersion || '1.1',
             battery: typeof device.battery === 'number' ? device.battery : null,
             storage: typeof device.storage === 'number' ? device.storage : null,
             lastSeen: device.lastSeen ? new Date(device.lastSeen).toISOString() : null,
@@ -246,6 +248,17 @@ async function getDeviceOptions(userId = null, opts = {}) {
             network: device.network || '',
             hostname: device.hostname || '',
             username: device.username || '',
+            latitude: typeof device.latitude === 'number' ? device.latitude : null,
+            longitude: typeof device.longitude === 'number' ? device.longitude : null,
+            country: device.country || '',
+            region: device.region || '',
+            city: device.city || '',
+            isp: device.isp || '',
+            timezone: device.timezone || '',
+            osVersion: device.osVersion || '',
+            architecture: device.architecture || '',
+            cpu: device.cpu || '',
+            ram: typeof device.ram === 'number' ? device.ram : null,
         };
     });
 
@@ -551,6 +564,11 @@ async function handleSocketMessage(ws, message) {
 
         if (ws.connectionKey && (ws.connectionKey.startsWith('AGENT_') || ws.connectionKey.startsWith('DEVICE_'))) {
             ws.lastAliveAt = Date.now();
+            try {
+                const { emitAgentPacket } = require('../services/mcpGatewayBridge');
+                const devId = extractDeviceIdFromAgentSocket(ws) || packet.deviceId;
+                emitAgentPacket(devId, packet);
+            } catch (_) {}
         }
 
         if (packet.type === 'dashboard_ping' || packet.type === 'agent_ping') {
@@ -1810,6 +1828,13 @@ function handleSocketBinary(ws, message) {
     if (frameType !== FRAME_STREAM && frameType !== FRAME_SNAPSHOT && frameType !== FRAME_RAW_RGB) {
         return;
     }
+
+    try {
+        const devId = extractDeviceIdFromAgentSocket(ws);
+        if (devId) {
+            require('../services/mcpGatewayBridge').emitMediaFrame(devId, 'camera', message);
+        }
+    } catch (_) {}
 
     broadcastBinaryFrame(message, activeConnections, frameType, ws);
 }

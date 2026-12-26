@@ -173,11 +173,11 @@ export function AgentChatPanel() {
 
       {isOpen && (
         <div
-          className="fixed right-0 top-0 z-30 flex h-screen border-l border-gray-200 bg-white shadow-[0_20px_80px_rgba(15,23,42,0.16)]"
+          className="fixed right-0 top-0 z-30 flex h-screen border-l border-border bg-card text-foreground shadow-xl"
           style={panelStyle}
         >
           <div
-            className="absolute left-0 top-0 z-40 h-full w-1.5 cursor-col-resize bg-transparent transition hover:bg-gray-200"
+            className="absolute left-0 top-0 z-40 h-full w-1.5 cursor-col-resize bg-transparent transition hover:bg-border"
             onMouseDown={(event) => {
               event.preventDefault();
               dragRef.current = event.clientX;
@@ -186,10 +186,10 @@ export function AgentChatPanel() {
             aria-label="Resize agent panel"
           />
 
-          <div className={`${isFullscreen ? 'mwe0' : 'ww'} ml-[2px] flex h-full w-full flex-col overflow-hidden bg-white text-slate-900`}>
-            <header className="sticky top-0 z-10 border-b border-gray-100 bg-white px-4 py-3" data-purpose="main-header">
+          <div className={`${isFullscreen ? 'mwe0' : 'ww'} ml-[2px] flex h-full w-full flex-col overflow-hidden bg-card text-foreground`}>
+            <header className="sticky top-0 z-10 border-b border-border bg-card px-4 py-3" data-purpose="main-header">
               <div className="mb-2 flex items-center justify-between">
-                <div className="flex items-center space-x-2 text-xs font-semibold tracking-wider text-gray-500">
+                <div className="flex items-center space-x-2 text-xs font-semibold tracking-wider text-muted-foreground">
                   {currentView === "settings" ? (
                     <button
                       onClick={handleBack}
@@ -254,19 +254,19 @@ export function AgentChatPanel() {
             <main ref={scrollRef} className="custom-scrollbar flex-1 space-y-6 overflow-y-auto p-4" data-purpose="scroll-area">
               {currentView === "settings" ? (
                 <div className="space-y-6 animate-in fade-in duration-200">
-                  <div className="rounded-none border border-slate-300 bg-slate-50 p-4">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  <div className="rounded-lg border border-border bg-muted/40 p-4">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                       Centralized AI Configuration
                     </div>
-                    <div className="mt-2 text-sm text-slate-800">
+                    <div className="mt-2 text-sm text-foreground">
                       Active Provider: <span className="font-semibold">{PROVIDER_OPTIONS.find((p) => p.key === settings.provider)?.label || settings.provider}</span> ({settings.model})
                     </div>
-                    <p className="mt-1 text-xs text-slate-500">
+                    <p className="mt-1 text-xs text-muted-foreground">
                       All AI API keys, models, and variables are centrally managed in Workspace Settings.
                     </p>
                     <a
                       href="/settings"
-                      className="mt-4 inline-flex items-center gap-2 rounded-none bg-slate-800 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-700"
+                      className="mt-4 inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90"
                     >
                       Open Workspace Settings →
                     </a>

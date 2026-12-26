@@ -219,10 +219,7 @@ impl AudioState {
             48000
         };
 
-        if self.playback_active.load(Ordering::SeqCst)
-            && self.playback_stream.is_some()
-            && self.playback_rate.load(Ordering::SeqCst) == rate
-        {
+        if self.playback_active.load(Ordering::SeqCst) && self.playback_stream.is_some() {
             return Ok(());
         }
 
@@ -239,14 +236,16 @@ impl AudioState {
 
         let channels = default_config.channels().max(1);
         let sample_format = default_config.sample_format();
+        let hw_rate = default_config.sample_rate().0.max(8000);
 
         let mut config: cpal::StreamConfig = default_config.clone().into();
-        config.sample_rate = cpal::SampleRate(rate);
+        config.sample_rate = cpal::SampleRate(hw_rate);
         config.channels = channels;
 
         println!(
-            "[AUDIO] Playback on: {} | {}Hz | {} ch | {:?}",
+            "[AUDIO] Playback on: {} | hw={}Hz (in={}Hz) | {} ch | {:?}",
             device.name().unwrap_or_else(|_| "Unknown".to_string()),
+            hw_rate,
             rate,
             channels,
             sample_format
@@ -291,7 +290,7 @@ impl AudioState {
         stream
             .play()
             .map_err(|e| format!("Failed to start speaker playback: {}", e))?;
-        self.playback_rate.store(rate, Ordering::SeqCst);
+        self.playback_rate.store(hw_rate, Ordering::SeqCst);
         active.store(true, Ordering::SeqCst);
         self.playback_stream = Some(stream);
         Ok(())
@@ -323,8 +322,26 @@ impl AudioState {
             samples.push(i16::from_le_bytes([lo, hi]));
         }
 
+        let in_rate = sample_rate.clamp(8000, 96000);
+        let hw_rate = self.playback_rate.load(Ordering::SeqCst).max(8000);
+        let push_samples = if in_rate != hw_rate && samples.len() > 1 {
+            let out_len = ((samples.len() as u64 * hw_rate as u64) / in_rate as u64).max(1) as usize;
+            let mut resampled = Vec::with_capacity(out_len);
+            for i in 0..out_len {
+                let src_pos = (i as f64) * (in_rate as f64) / (hw_rate as f64);
+                let idx = (src_pos as usize).min(samples.len() - 1);
+                let next = (idx + 1).min(samples.len() - 1);
+                let frac = src_pos - (idx as f64);
+                let val = (samples[idx] as f64) * (1.0 - frac) + (samples[next] as f64) * frac;
+                resampled.push(val.round().clamp(-32768.0, 32767.0) as i16);
+            }
+            resampled
+        } else {
+            samples
+        };
+
         if let Ok(mut q) = self.playback_buf.lock() {
-            for s in samples {
+            for s in push_samples {
                 if q.len() >= PLAYBACK_MAX_SAMPLES {
                     q.pop_front();
                 }

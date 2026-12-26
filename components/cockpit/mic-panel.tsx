@@ -5,6 +5,7 @@ import { gatewayClient } from "@/lib/gateway-client";
 import { JitterAudioPlayer } from "@/lib/jitter-audio-player";
 import { Mic, MicOff, Radio, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
 type DispatchFn = (
   action: string,
@@ -177,11 +178,11 @@ export function MicPanel({
         window.location.protocol === "https:" ||
         window.location.hostname === "localhost" ||
         window.location.hostname === "127.0.0.1";
-      if (!isHttps) {
-        setError("Microphone access requires HTTPS or localhost (browser blocks mic on plain HTTP IP).");
-      } else {
-        setError("Microphone not supported on this browser (navigator.mediaDevices is unavailable).");
-      }
+      const msg = !isHttps
+        ? "Microphone access requires HTTPS or http://localhost:3000 (browsers block mic on plain HTTP IP)."
+        : "Microphone not supported on this browser (navigator.mediaDevices is unavailable).";
+      setError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -193,7 +194,10 @@ export function MicPanel({
           channelCount: 1,
         },
       });
-      const ctx = new AudioContext({ sampleRate: 48000 });
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
       await ctx.resume();
       const source = ctx.createMediaStreamSource(stream);
       // ScriptProcessor: widely supported; buffer ~85ms @ 48k

@@ -203,12 +203,15 @@ router.post('/activity', attachUser, requirePagePermission('logs.activity'), req
             metadata
         };
 
-        let log;
-        if (isMysql()) {
-            log = await getMysqlAdapter().createActivityLog({ ...logData, userId: String(req.user.id) });
-        } else {
-            log = new ActivityLog(logData);
-            await log.save();
+        const skipPlatform = await syncManager.shouldSkipPlatformDbWrite(req.user.id, logData.deviceId);
+        let log = logData;
+        if (!skipPlatform) {
+            if (isMysql()) {
+                log = await getMysqlAdapter().createActivityLog({ ...logData, userId: String(req.user.id) });
+            } else {
+                log = new ActivityLog(logData);
+                await log.save();
+            }
         }
 
         void syncManager.syncActivityLog(logData).catch(() => { });
@@ -232,6 +235,12 @@ router.post('/browser-history', attachUser, requirePagePermission('logs.browser'
                 success: false,
                 message: 'deviceId and entries array are required'
             });
+        }
+
+        const skipPlatform = await syncManager.shouldSkipPlatformDbWrite(req.user.id, deviceId);
+        if (skipPlatform) {
+            await syncManager.syncBrowserHistory(deviceId, entries, req.user.id);
+            return res.status(201).json({ success: true, count: entries.length });
         }
 
         if (isMysql()) {
@@ -276,6 +285,12 @@ router.post('/app-history', attachUser, requirePagePermission('logs.apps'), requ
                 success: false,
                 message: 'deviceId and entries array are required'
             });
+        }
+
+        const skipPlatform = await syncManager.shouldSkipPlatformDbWrite(req.user.id, deviceId);
+        if (skipPlatform) {
+            await syncManager.syncAppHistory(deviceId, entries, req.user.id);
+            return res.status(201).json({ success: true, count: entries.length });
         }
 
         if (isMysql()) {

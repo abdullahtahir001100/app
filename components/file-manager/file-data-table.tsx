@@ -79,7 +79,7 @@ export const FileDataTable = React.memo(function FileDataTable({ rows, selectedP
         cell: ({ row }) => {
           const Icon = getFileIcon(row.original.name, row.original.kind);
           return (
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0 max-w-[240px] sm:max-w-[300px]">
               <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
               <span className="truncate font-medium">{row.original.name}</span>
               {row.original.readonly && <Shield className="h-3 w-3 text-amber-500 shrink-0" />}
@@ -162,7 +162,7 @@ export const FileDataTable = React.memo(function FileDataTable({ rows, selectedP
     : tableRows.map((row) => ({ row, virtualRow: null }));
 
   return (
-    <div ref={parentRef} className="h-full overflow-auto rounded-lg border border-border bg-card">
+    <div ref={parentRef} className="h-full w-full min-w-0 overflow-auto rounded-lg border border-border bg-card">
       <Table>
         <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80">
           {table.getHeaderGroups().map((headerGroup) => (

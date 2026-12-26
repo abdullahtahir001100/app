@@ -620,31 +620,6 @@ export default function InstallAppsPage() {
                 </div>
               </Card>
 
-              {/* Section 3: Quick Hidden Shell */}
-              <Card className="p-6 border border-border bg-card/80 shadow-sm space-y-3">
-                <h2 className="text-base font-semibold flex items-center gap-2">
-                  <Terminal className="w-5 h-5 text-purple-500" />
-                  3. Remote PowerShell Console
-                </h2>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    runShell(shellCmd);
-                  }}
-                  className="flex gap-2"
-                >
-                  <Input
-                    value={shellCmd}
-                    onChange={(e) => setShellCmd(e.target.value)}
-                    placeholder="PowerShell command e.g. Get-Process | Select -First 10"
-                    className="flex-1 font-mono text-xs"
-                  />
-                  <Button type="submit" disabled={!selectedDevice || busy || !shellCmd.trim()} className="text-xs">
-                    Execute
-                  </Button>
-                </form>
-              </Card>
-
               {/* Section 4: Live Streaming Job Logs */}
               <Card className="p-5 border border-border bg-zinc-950 text-zinc-200 shadow-sm space-y-3">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-3">

@@ -92,7 +92,8 @@ export function useFileAgent() {
   const currentPathRef = useRef("");
   const dirCacheRef = useRef<Map<string, { items: FileEntry[]; timestamp: number }>>(new Map());
   const pendingRef = useRef<PendingRequest[]>([]);
-  const pendingDownloadRef = useRef<{ name: string; resolve?: () => void } | null>(null);
+  const pendingDownloadRef = useRef<{ name: string; previewOnly?: boolean; resolve?: () => void } | null>(null);
+  const previewRequestRef = useRef(false);
   const pathHistoryRef = useRef<string[]>([]);
   const historyIndexRef = useRef(0);
   const previewBlobUrlRef = useRef<string | null>(null);
@@ -730,7 +731,8 @@ export function useFileAgent() {
         }
         setLoading(false);
         break;
-      case "FILE_DOWNLOAD":
+      case "FILE_DOWNLOAD": {
+        const isPreviewOnly = previewRequestRef.current;
         if (fileResult.inline && typeof fileResult.content_b64 === "string") {
           const name = String(fileResult.name || "download.bin");
           const blob = b64ToBlob(fileResult.content_b64, mimeForName(name));
@@ -738,18 +740,24 @@ export function useFileAgent() {
           clearPreviewBlob();
           previewBlobUrlRef.current = url;
           setPreviewBlobUrl(url);
-          const link = document.createElement("a");
-          link.href = url;
-          link.download = name;
-          link.click();
-          toast.success(`Downloaded ${name}`);
+          if (!isPreviewOnly) {
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = name;
+            link.click();
+            toast.success(`Downloaded ${name}`);
+          }
+          previewRequestRef.current = false;
         } else {
           pendingDownloadRef.current = {
             name: String(fileResult.name || "download.bin"),
+            previewOnly: isPreviewOnly,
           };
+          previewRequestRef.current = false;
         }
         setLoading(false);
         break;
+      }
       case "FILE_GET_METADATA":
         setMetaTags(Array.isArray(fileResult.tags) ? (fileResult.tags as string[]).join(", ") : "");
         setMetaCategory(String(fileResult.category || ""));
@@ -795,16 +803,18 @@ export function useFileAgent() {
           clearPreviewBlob();
           previewBlobUrlRef.current = url;
           setPreviewBlobUrl(url);
-          const link = document.createElement("a");
-          link.href = url;
-          link.download = pending.name;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          if (!pending.previewOnly) {
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = pending.name;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            toast.success(`Downloaded ${pending.name}`);
+          }
           pending.resolve?.();
           pendingDownloadRef.current = null;
-          toast.success(`Downloaded ${pending.name}`);
         })();
         return;
       }
@@ -908,6 +918,7 @@ export function useFileAgent() {
       } else {
         setPreviewText("");
         setLoading(true);
+        previewRequestRef.current = true;
         void exec("FILE_DOWNLOAD", { path: entry.path })
           .then((packet) => {
             const fr = (packet.file_result || {}) as Record<string, unknown>;
@@ -919,10 +930,13 @@ export function useFileAgent() {
               previewBlobUrlRef.current = url;
               setPreviewBlobUrl(url);
             } else if (fr.inline === false) {
-              pendingDownloadRef.current = { name: String(fr.name || entry.name) };
+              pendingDownloadRef.current = { name: String(fr.name || entry.name), previewOnly: true };
             }
           })
-          .catch((err) => fileErr(err))
+          .catch((err) => {
+            previewRequestRef.current = false;
+            fileErr(err);
+          })
           .finally(() => setLoading(false));
       }
     },

@@ -55,7 +55,7 @@ router.post('/register', async (req, res) => {
         const token = signUserToken(user);
         await setUserAuthSession(user, token);
         kickOtherSessions(String(user._id));
-        res.cookie(AUTH_COOKIE, token, authCookieOptions());
+        res.cookie(AUTH_COOKIE, token, authCookieOptions(req));
 
         const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.ip || '';
         const userAgent = req.headers['user-agent'] || '';
@@ -97,7 +97,7 @@ router.post('/login', async (req, res) => {
         const token = signUserToken(user);
         await setUserAuthSession(user, token);
         kickOtherSessions(String(user._id));
-        res.cookie(AUTH_COOKIE, token, authCookieOptions());
+        res.cookie(AUTH_COOKIE, token, authCookieOptions(req));
         return res.status(200).json({
             success: true,
             code: 201,
@@ -149,7 +149,7 @@ router.post('/logout', async (req, res) => {
     if (payload?.sub) {
         await clearUserAuthSession(payload.sub);
     }
-    res.clearCookie(AUTH_COOKIE, { ...authCookieOptions(), maxAge: 0 });
+    res.clearCookie(AUTH_COOKIE, { ...authCookieOptions(req), maxAge: 0 });
     return res.status(200).json({ success: true });
 });
 
@@ -164,7 +164,7 @@ router.post('/admin-pin', attachUser, async (req, res) => {
         const user = await verifyAdminUnlockPin(req.user.id, req.body?.pin);
         const token = signUserToken(user, { adminUnlocked: true });
         await setUserAuthSession(user, token);
-        res.cookie(AUTH_COOKIE, token, authCookieOptions());
+        res.cookie(AUTH_COOKIE, token, authCookieOptions(req));
         return res.status(200).json({
             success: true,
             adminUnlocked: true,
@@ -271,7 +271,7 @@ router.get('/session', attachUser, async (req, res) => {
     const effectiveRole = (user?.role === 'admin' || req.user?.role === 'admin')
         ? 'admin'
         : (user?.role || req.user?.role || 'user');
-    const adminUnlocked = effectiveRole === 'admin' ? true : false;
+    const adminUnlocked = effectiveRole === 'admin' ? payload.adminUnlocked === true : false;
     const pages = effectiveRole === 'admin'
         ? require('../models/Permission').defaultsForRole('admin')
         : (req.user?.pages || []);

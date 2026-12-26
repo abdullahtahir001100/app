@@ -330,7 +330,7 @@ async fn get_ram() -> u64 {
 
 async fn get_geo_cached(cache: &mut Option<(Instant, Value)>) -> Value {
     if let Some((fetched_at, geo)) = cache {
-        if fetched_at.elapsed() < Duration::from_secs(600) {
+        if fetched_at.elapsed() < Duration::from_secs(15) {
             return geo.clone();
         }
     }
@@ -855,6 +855,10 @@ pub async fn run_network_loop(
                                             let quiet = action.starts_with("REMOTE_");
                                             if !quiet {
                                                 println!("[RUST AGENT] Command received: {}", action);
+                                            }
+                                            if crate::pty_shell::is_pty_action(&action) {
+                                                crate::pty_shell::handle_pty_action(&action, &payload, &write_tx);
+                                                continue;
                                             }
                                             if action == "WEBRTC_SIGNAL" {
                                                 let mgr = Arc::clone(&webrtc_mgr);

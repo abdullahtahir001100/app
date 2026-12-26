@@ -7,14 +7,8 @@ const {
 } = require('./virtualFileService');
 const syncManager = require('./syncManager');
 
-function uploadBufferToCloudinary(buffer, options) {
-    return new Promise((resolve, reject) => {
-        const stream = cloudinary.uploader.upload_stream(options, (error, result) => {
-            if (error) return reject(error);
-            resolve(result);
-        });
-        stream.end(buffer);
-    });
+function uploadBufferToCloudinary(buffer, options, { userId = null, deviceId = '' } = {}) {
+    return syncManager.uploadMediaDual({ userId, deviceId, buffer, options });
 }
 
 function mediaFoldersForSource(source) {
@@ -92,7 +86,7 @@ async function uploadMediaAsset(payload) {
         resource_type: type,
         public_id: `${type}_${Date.now()}`,
         overwrite: false
-    });
+    }, { deviceId });
 
     const tags = [
         pageType,

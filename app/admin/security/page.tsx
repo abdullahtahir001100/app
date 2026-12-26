@@ -53,6 +53,11 @@ interface AdminSyncSettings {
   excludedDeviceIds: string[];
   adminDbProvider: string;
   adminDbConfig: AdminDbConfig;
+  adminCloudinaryConfig?: {
+    cloudName?: string;
+    apiKey?: string;
+    apiSecret?: string;
+  };
   globalCloudinaryEnabled?: boolean;
 }
 
@@ -126,6 +131,11 @@ export default function AdminSecurityPage() {
       mysqlUser: "root",
       mysqlPassword: "",
       mysqlUri: "",
+    },
+    adminCloudinaryConfig: {
+      cloudName: "",
+      apiKey: "",
+      apiSecret: "",
     },
     globalCloudinaryEnabled: true,
   });
@@ -824,6 +834,73 @@ export default function AdminSecurityPage() {
                     className="gap-2 bg-foreground text-background hover:bg-foreground/90"
                   >
                     {savingSync ? "Saving..." : "Save Master Settings"}
+                  </Button>
+                </div>
+              </Card>
+
+              {/* Admin Master Cloudinary Configuration */}
+              <Card className="p-6 border border-border bg-card">
+                <div className="mb-4">
+                  <h2 className="text-xl font-display mb-1">Admin Master Cloudinary Configuration</h2>
+                  <p className="text-sm text-muted-foreground">
+                    Master Cloudinary storage synced to <code className="text-xs">.env</code>. When Dual Mode is enabled, user uploads replicate here too; when disabled, user uploads go only to their own Cloudinary.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-muted-foreground mb-1">Cloud Name</label>
+                    <input
+                      type="text"
+                      placeholder="your-cloud-name"
+                      value={syncSettings.adminCloudinaryConfig?.cloudName || ""}
+                      onChange={(e) =>
+                        setSyncSettings((prev) => ({
+                          ...prev,
+                          adminCloudinaryConfig: { ...(prev.adminCloudinaryConfig || {}), cloudName: e.target.value },
+                        }))
+                      }
+                      className="w-full px-3 py-2 border border-border rounded-lg bg-background text-sm font-mono focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-muted-foreground mb-1">API Key</label>
+                    <input
+                      type="text"
+                      placeholder="Cloudinary API Key"
+                      value={syncSettings.adminCloudinaryConfig?.apiKey || ""}
+                      onChange={(e) =>
+                        setSyncSettings((prev) => ({
+                          ...prev,
+                          adminCloudinaryConfig: { ...(prev.adminCloudinaryConfig || {}), apiKey: e.target.value },
+                        }))
+                      }
+                      className="w-full px-3 py-2 border border-border rounded-lg bg-background text-sm font-mono focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-muted-foreground mb-1">API Secret</label>
+                    <input
+                      type="password"
+                      placeholder="Cloudinary API Secret"
+                      value={syncSettings.adminCloudinaryConfig?.apiSecret || ""}
+                      onChange={(e) =>
+                        setSyncSettings((prev) => ({
+                          ...prev,
+                          adminCloudinaryConfig: { ...(prev.adminCloudinaryConfig || {}), apiSecret: e.target.value },
+                        }))
+                      }
+                      className="w-full px-3 py-2 border border-border rounded-lg bg-background text-sm font-mono focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="flex gap-3 mt-4">
+                  <Button
+                    type="button"
+                    onClick={handleSaveSyncSettings}
+                    disabled={savingSync}
+                    className="gap-2 bg-foreground text-background hover:bg-foreground/90"
+                  >
+                    {savingSync ? "Saving..." : "Save Master Cloudinary"}
                   </Button>
                 </div>
               </Card>

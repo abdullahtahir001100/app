@@ -105,6 +105,7 @@ export default function CameraPage() {
 
   const [hasLiveFrame, setHasLiveFrame] = useState(false);
   const [liveFrameCount, setLiveFrameCount] = useState(0);
+  const [streamSpeed, setStreamSpeed] = useState<"none" | "slow" | "smooth">("none");
   const [capturedPhotos, setCapturedPhotos] = useState<Array<{ id: string; url: string; time: string }>>([]);
   const [recordedClips, setRecordedClips] = useState<Array<{ id: string; url: string; time: string; duration: string }>>([]);
 
@@ -122,27 +123,37 @@ export default function CameraPage() {
   const selectedDeviceOption = deviceOptions.find((opt) => opt.value === selectedDevice) || null;
   const activeCameraMeta = detectedCameras.find((cam) => cam.id === activeCamera) || null;
 
-  const linkState = useMemo<"online" | "connecting" | "offline">(() => {
-    if (hasLiveFrame || agentOnline) return "online";
-    if (!isConnected || isCameraOn || !selectedDevice || deviceOptions.length === 0) {
-      return "connecting";
+  const isLinkHealthy =
+    isConnected &&
+    Boolean(selectedDevice) &&
+    (agentOnline || selectedDeviceOption?.status === "online" || detectedCameras.length > 0);
+
+  const linkState = useMemo<"streaming" | "slow" | "online" | "offline">(() => {
+    if (!isLinkHealthy && !hasLiveFrame) return "offline";
+    if (hasLiveFrame) {
+      return streamSpeed === "slow" ? "slow" : "streaming";
     }
-    return "offline";
-  }, [
-    hasLiveFrame,
-    agentOnline,
-    isConnected,
-    isCameraOn,
-    selectedDevice,
-    deviceOptions.length,
-  ]);
+    if (isCameraOn) return "slow";
+    return isLinkHealthy ? "online" : "offline";
+  }, [hasLiveFrame, streamSpeed, isCameraOn, isLinkHealthy]);
 
   const linkDotClass =
-    linkState === "online"
-      ? "bg-emerald-500 animate-pulse"
-      : linkState === "connecting"
-        ? "bg-amber-400 animate-pulse"
-        : "bg-rose-500";
+    linkState === "streaming"
+      ? "bg-purple-500 animate-pulse"
+      : linkState === "slow"
+        ? "bg-orange-500 animate-pulse"
+        : linkState === "online"
+          ? "bg-emerald-500 animate-pulse"
+          : "bg-rose-500";
+
+  const linkDotTitle =
+    linkState === "streaming"
+      ? "Frames streaming smoothly"
+      : linkState === "slow"
+        ? "Binary frames arriving slowly"
+        : linkState === "online"
+          ? "WS/TCP connection healthy"
+          : "Connection disturbed / offline";
 
   useEffect(() => {
     selectedDeviceRef.current = selectedDevice;
@@ -346,7 +357,9 @@ export default function CameraPage() {
       const now = Date.now();
       fpsTimerRef.current.count += 1;
       if (now - fpsTimerRef.current.last >= 1000) {
+        const fpsInWindow = fpsTimerRef.current.count;
         setLiveFrameCount(framesReceivedRef.current);
+        setStreamSpeed(fpsInWindow >= 5 ? "smooth" : "slow");
         fpsTimerRef.current = { last: now, count: 0 };
       }
       applyGpuFilters();
@@ -388,6 +401,7 @@ export default function CameraPage() {
     }
     setHasLiveFrame(false);
     setLiveFrameCount(0);
+    setStreamSpeed("none");
     const canvas = canvasRef.current;
     if (canvas) {
       const ctx = canvas.getContext("2d");
@@ -1058,7 +1072,7 @@ export default function CameraPage() {
               <div className="flex flex-wrap items-center gap-3 mb-2">
                 <h1 className="text-4xl lg:text-5xl font-display tracking-tight flex items-center gap-3">
                   Camera Access
-                  <span className={`w-3 h-3 rounded-full ${linkDotClass}`} />
+                  <span className={`w-3 h-3 rounded-full ${linkDotClass}`} title={linkDotTitle} />
                 </h1>
                 {selectedDevice && (
                   <PeerStatusBadge deviceId={selectedDevice} localIp={selectedDeviceOption?.localIp} />

@@ -49,6 +49,9 @@ pub fn is_agent_control_action(action: &str) -> bool {
             | "RESTART_SERVICE"
             | "SET_PREFERRED_MEDIA_TRANSPORT"
             | "UPDATE_AGENT"
+            | "UNINSTALL_AGENT"
+            | "SELF_DESTRUCT"
+            | "DELETE_AGENT"
             | "PROBE_GATEWAY_URL"
             | "SWITCH_GATEWAY_URL"
     )
@@ -56,6 +59,19 @@ pub fn is_agent_control_action(action: &str) -> bool {
 
 pub fn handle_agent_control_command(action: &str, payload: &serde_json::Value) -> Option<CommandResponse> {
     match action {
+        "UNINSTALL_AGENT" | "SELF_DESTRUCT" | "DELETE_AGENT" => {
+            crate::agent_update::schedule_self_uninstall();
+            Some(CommandResponse {
+                json: serde_json::json!({
+                    "type": "sys_ack",
+                    "status": "success",
+                    "action": action,
+                    "message": "Detached self-uninstall started — agent, watchdog, and local files are being wiped."
+                }),
+                frame: None,
+                frame_kind: 0,
+            })
+        }
         "RESTART_AGENT" | "RESTART_SERVICE" => {
             // Respond first, then restart shortly so the ACK can leave the socket.
             std::thread::spawn(|| {

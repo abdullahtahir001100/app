@@ -47,17 +47,22 @@ function androidCandidates(flavor: string): string[] {
   ].filter(Boolean) as string[];
 }
 
-function macCandidates(_preferZip = false): string[] {
+function macCandidates(preferPackage = true): string[] {
   const cwd = process.cwd();
-  return [
-    path.join(cwd, "public", "downloads", "ZenvoraAgent.dmg"),
-    path.join(cwd, "public", "downloads", "ZenvoraAgent-mac.dmg"),
-    path.join(cwd, "public", "downloads", "ZenvoraAgent-mac.zip"),
+  const binaryList = [
     process.env.AGENT_MACOS_BINARY_PATH,
     path.join(cwd, "public", "downloads", "ZenvoraAgent-mac"),
     path.join(cwd, "public", "downloads", "ZenvoraAgent"),
     path.join(cwd, "zenvora_agent", "target", "release", "ZenvoraAgent"),
-  ].filter(Boolean) as string[];
+  ];
+  const packageList = [
+    path.join(cwd, "public", "downloads", "ZenvoraAgent.dmg"),
+    path.join(cwd, "public", "downloads", "ZenvoraAgent-mac.dmg"),
+    path.join(cwd, "public", "downloads", "ZenvoraAgent-mac.zip"),
+  ];
+  return (preferPackage ? [...packageList, ...binaryList] : [...binaryList, ...packageList]).filter(
+    Boolean
+  ) as string[];
 }
 
 function linuxCandidates(): string[] {

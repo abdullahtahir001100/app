@@ -284,7 +284,8 @@ export default function AdminOnlineUsersPage() {
     <div className="flex min-h-screen bg-background text-foreground">
       <AppSidebar />
 
-      <main className="flex-1 p-6 md:p-8 space-y-6 max-w-7xl mx-auto overflow-y-auto">
+      <main className="flex-1 sidebar-aware-main min-w-0 p-6 md:p-8 overflow-y-auto">
+        <div className="max-w-7xl mx-auto space-y-6">
         {/* Top Header Banner */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border pb-6">
           <div>
@@ -996,6 +997,7 @@ export default function AdminOnlineUsersPage() {
             </Card>
           </div>
         )}
+        </div>
       </main>
     </div>
   );

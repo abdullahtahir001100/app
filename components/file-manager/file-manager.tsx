@@ -17,6 +17,7 @@ import {
   Download,
   Edit2,
   ExternalLink,
+  Eye,
   FolderPlus,
   Grid3X3,
   Home,
@@ -347,7 +348,7 @@ export function FileManager() {
 
       <main
         ref={mainPanelRef}
-        className={`flex flex-1 flex-col min-h-0 bg-background ${
+        className={`flex flex-1 flex-col min-h-0 min-w-0 overflow-x-hidden bg-background ${
           isFullscreen
             ? "fixed inset-0 z-30 lg:left-64"
             : "sidebar-aware-main"
@@ -575,8 +576,8 @@ export function FileManager() {
         </div>
 
         {/* Main panels */}
-        <ResizablePanelGroup direction="horizontal" className="flex-1 min-h-0">
-          <ResizablePanel defaultSize={18} minSize={14} maxSize={28} className="min-h-0">
+        <ResizablePanelGroup direction="horizontal" className="flex-1 min-h-0 min-w-0 overflow-hidden">
+          <ResizablePanel defaultSize={18} minSize={14} maxSize={28} className="min-h-0 min-w-0">
             <ScrollArea className="h-full border-r border-border bg-sidebar/30">
               <div className="p-3 space-y-4">
                 <div>
@@ -628,33 +629,45 @@ export function FileManager() {
                     ))}
                   </div>
                 </div>
+                {agent.browseSurface !== "local" && (
+                  <>
+                    <Separator />
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-2">
+                        Camera & screen media
+                      </p>
+                      <div className="space-y-1 mb-2">
+                        {agent.mediaCloudRoots.map((root) => (
+                          <button
+                            key={root.path}
+                            type="button"
+                            onClick={() => void agent.browseCloudFolder(root.path)}
+                            className={`w-full text-left rounded-md px-2.5 py-2 text-xs transition-colors flex items-center gap-1.5 ${
+                              agent.browseSurface === "cloud" && agent.cloudCurrentFolder === root.path
+                                ? "bg-accent text-accent-foreground font-medium"
+                                : "hover:bg-accent/50 text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            {root.path.includes("Recordings") ? (
+                              <Film className="h-3 w-3 shrink-0" />
+                            ) : root.path.includes("Screen") ? (
+                              <Monitor className="h-3 w-3 shrink-0" />
+                            ) : (
+                              <Camera className="h-3 w-3 shrink-0" />
+                            )}
+                            {root.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
                 <Separator />
                 <div>
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-                    Camera & screen media
+                    Cloud & Trash
                   </p>
                   <div className="space-y-1 mb-2">
-                    {agent.mediaCloudRoots.map((root) => (
-                      <button
-                        key={root.path}
-                        type="button"
-                        onClick={() => void agent.browseCloudFolder(root.path)}
-                        className={`w-full text-left rounded-md px-2.5 py-2 text-xs transition-colors flex items-center gap-1.5 ${
-                          agent.browseSurface === "cloud" && agent.cloudCurrentFolder === root.path
-                            ? "bg-accent text-accent-foreground font-medium"
-                            : "hover:bg-accent/50 text-muted-foreground hover:text-foreground"
-                        }`}
-                      >
-                        {root.path.includes("Recordings") ? (
-                          <Film className="h-3 w-3 shrink-0" />
-                        ) : root.path.includes("Screen") ? (
-                          <Monitor className="h-3 w-3 shrink-0" />
-                        ) : (
-                          <Camera className="h-3 w-3 shrink-0" />
-                        )}
-                        {root.label}
-                      </button>
-                    ))}
                     <button
                       type="button"
                       onClick={() => void agent.browseTrash()}
@@ -767,9 +780,9 @@ export function FileManager() {
 
           <ResizableHandle withHandle />
 
-          <ResizablePanel defaultSize={52} minSize={35} className="min-h-0 p-3">
+          <ResizablePanel defaultSize={52} minSize={30} className="min-h-0 min-w-0 overflow-hidden p-3">
             <div
-              className="h-full min-h-[320px] flex flex-col"
+              className="h-full min-h-[320px] min-w-0 flex flex-col"
               onDragOver={(e) => agent.browseSurface === "local" && e.preventDefault()}
               onDrop={(e) => {
                 if (agent.browseSurface !== "local") return;
@@ -791,7 +804,7 @@ export function FileManager() {
                   <p className="text-xs text-muted-foreground mt-1">{agent.cloudCurrentFolder}</p>
                 </div>
               )}
-              <div className="flex-1 min-h-0">
+              <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
               {agent.viewMode === "list" ? (
                 <FileDataTable
                   rows={displayRows}
@@ -863,7 +876,7 @@ export function FileManager() {
 
           <ResizableHandle withHandle />
 
-          <ResizablePanel defaultSize={30} minSize={22} maxSize={40} className="min-h-0">
+          <ResizablePanel defaultSize={30} minSize={22} maxSize={42} className="min-h-0 min-w-0 overflow-hidden">
             <ScrollArea className="h-full border-l border-border bg-card/30 p-4">
               <h3 className="font-semibold text-sm mb-3">
                 {agent.browseSurface === "trash"
@@ -892,7 +905,17 @@ export function FileManager() {
                       <p>{agent.selectedEntry.modified || "—"}</p>
                     </div>
                   </div>
-                  {agent.browseSurface === "local" && (
+                  {agent.browseSurface === "local" && agent.selectedEntry.kind === "file" && (
+                    <div className="flex gap-1.5">
+                      <Button size="sm" variant="default" className="h-7 text-xs flex-1" onClick={() => void agent.openEntry(agent.selectedEntry!)}>
+                        <Eye className="h-3 w-3 mr-1" /> Preview file
+                      </Button>
+                      <Button size="sm" variant="secondary" className="h-7 text-xs flex-1" onClick={() => void openMetadataPopup()}>
+                        <Info className="h-3 w-3 mr-1" /> Properties
+                      </Button>
+                    </div>
+                  )}
+                  {agent.browseSurface === "local" && agent.selectedEntry.kind !== "file" && (
                     <Button size="sm" variant="secondary" className="h-7 text-xs w-full" onClick={() => void openMetadataPopup()}>
                       <Info className="h-3 w-3 mr-1" /> Properties / full metadata
                     </Button>
@@ -986,16 +1009,38 @@ export function FileManager() {
                     )}
                   </div>
                   {agent.previewBlobUrl && isImageFile(agent.previewPath) ? (
-                    <img src={agent.previewBlobUrl} alt="preview" className="max-h-48 rounded-md border border-border w-full object-contain bg-black/5" />
+                    <img src={agent.previewBlobUrl} alt="preview" className="max-h-56 rounded-md border border-border w-full object-contain bg-black/5" />
+                  ) : agent.previewBlobUrl && /\.(mp4|webm|mov|m4v|mkv)$/i.test(agent.previewPath) ? (
+                    <video src={agent.previewBlobUrl} controls className="max-h-56 rounded-md border border-border w-full bg-black" />
+                  ) : agent.previewBlobUrl && /\.(mp3|wav|ogg|m4a|flac|aac)$/i.test(agent.previewPath) ? (
+                    <audio src={agent.previewBlobUrl} controls className="w-full mt-1" />
+                  ) : agent.previewBlobUrl && /\.pdf$/i.test(agent.previewPath) ? (
+                    <iframe src={agent.previewBlobUrl} title="PDF preview" className="w-full h-64 rounded-md border border-border bg-white" />
                   ) : agent.editMode ? (
                     <Textarea
                       value={agent.editContent}
                       onChange={(e) => agent.setEditContent(e.target.value)}
                       className="min-h-[180px] font-mono text-xs"
                     />
+                  ) : agent.previewText ? (
+                    <pre className="max-h-64 overflow-auto text-xs font-mono whitespace-pre-wrap break-words bg-muted/40 rounded-md p-2">
+                      {agent.previewText}
+                    </pre>
+                  ) : agent.previewBlobUrl ? (
+                    <div className="space-y-2">
+                      <p className="text-xs text-muted-foreground">File loaded — open in browser tab or download:</p>
+                      <a
+                        href={agent.previewBlobUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 text-xs underline text-primary"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" /> Open in new tab
+                      </a>
+                    </div>
                   ) : (
                     <pre className="max-h-48 overflow-auto text-xs font-mono whitespace-pre-wrap bg-muted/40 rounded-md p-2">
-                      {agent.previewText || "Binary preview unavailable — download instead"}
+                      Binary preview unavailable — download instead
                     </pre>
                   )}
                 </Card>

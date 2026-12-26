@@ -49,7 +49,7 @@ type PanelDef = {
   w: number;
   h: number;
   bodyClassName?: string;
-  render: (ctx: { deviceId: string; subscribe: SubscribeFn; dispatch: DispatchFn }) => React.ReactNode;
+  render: (ctx: { deviceId: string; platform?: string; subscribe: SubscribeFn; dispatch: DispatchFn }) => React.ReactNode;
 };
 
 // Default tiled layout in workspace (content) coordinates. The workspace scrolls,
@@ -129,8 +129,8 @@ const PANELS: PanelDef[] = [
     y: 540,
     w: 720,
     h: 300,
-    render: ({ deviceId, subscribe, dispatch }) => (
-      <ShellPanel deviceId={deviceId} subscribe={subscribe} dispatch={dispatch} />
+    render: ({ deviceId, platform, subscribe, dispatch }) => (
+      <ShellPanel deviceId={deviceId} platform={platform} subscribe={subscribe} dispatch={dispatch} />
     ),
   },
 ];
@@ -368,7 +368,7 @@ function CockpitInner() {
                     onClose={() => closePanel(p.id)}
                     onToggleMinimize={() => toggleMinimize(p.id)}
                   >
-                    {p.render({ deviceId, subscribe: subscribe as SubscribeFn, dispatch: dispatch as DispatchFn })}
+                    {p.render({ deviceId, platform, subscribe: subscribe as SubscribeFn, dispatch: dispatch as DispatchFn })}
                   </FloatingPanel>
                 );
               })}

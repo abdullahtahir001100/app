@@ -10,6 +10,8 @@ export type DeviceOption = {
   platform?: string;
   localIp?: string;
   publicIp?: string;
+  clientPort?: number;
+  agentVersion?: string;
   battery?: number | null;
   storage?: number | null;
   lastSeen?: string | null;
@@ -23,6 +25,7 @@ export type DeviceRecord = {
   platform: "windows" | "mac" | "android" | "linux" | "unknown";
   status: "online" | "offline" | "away";
   clientPort: number;
+  agentVersion: string;
   localIp: string;
   publicIp: string;
   battery: number | null;
@@ -159,6 +162,8 @@ function toDeviceOption(record: DeviceRecord): DeviceOption {
     platform: record.platform,
     localIp: record.localIp || undefined,
     publicIp: record.publicIp || undefined,
+    clientPort: record.clientPort || 0,
+    agentVersion: record.agentVersion || "1.1",
     battery: record.battery,
     storage: record.storage,
     lastSeen: record.lastSeen || null,
@@ -189,7 +194,8 @@ function normalizeDeviceRecord(raw: Record<string, unknown>): DeviceRecord {
         : raw.status === "away"
           ? "away"
           : "offline",
-    clientPort: typeof raw.clientPort === "number" ? raw.clientPort : 8080,
+    clientPort: typeof raw.clientPort === "number" && raw.clientPort > 0 ? raw.clientPort : 0,
+    agentVersion: raw.agentVersion ? String(raw.agentVersion) : "1.1",
     localIp: String(raw.localIp || ""),
     publicIp: String(raw.publicIp || ""),
     battery: metricPercent(raw.battery),

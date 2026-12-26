@@ -140,9 +140,9 @@ function DevicesPageContent() {
   const [pinStatus, setPinStatus] = useState<string | null>(null);
 
   const [showUpdateModal, setShowUpdateModal] = useState(false);
-  const [updateApkUrl, setUpdateApkUrl] = useState("/api/agent/download?platform=android&flavor=full");
   const [updateLoading, setUpdateLoading] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
+  const [updateLogs, setUpdateLogs] = useState<Array<{ at: string; state: "running" | "ok" | "fail"; message: string }>>([]);
 
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
@@ -215,32 +215,123 @@ function DevicesPageContent() {
     setShowPinModal(false);
   };
 
+  const pushUpdateLog = (state: "running" | "ok" | "fail", message: string) => {
+    setUpdateLogs((prev) => [
+      ...prev.slice(-40),
+      { at: new Date().toLocaleTimeString(), state, message },
+    ]);
+  };
+
+  useEffect(() => {
+    if (!showUpdateModal) return;
+    return gatewayClient.subscribe((event) => {
+      if (event.type !== "json") return;
+      const p = event.packet as Record<string, unknown>;
+      const action = String(p.action || "");
+      const type = String(p.type || "");
+      if (p.deviceId && selectedDeviceId && String(p.deviceId) !== selectedDeviceId) return;
+
+      if (type === "update_log") {
+        const state = String(p.state || "running");
+        const msg = String(p.message || "");
+        if (!msg) return;
+        const level =
+          state === "fail" || state === "error"
+            ? "fail"
+            : state === "ok" || state === "success"
+              ? "ok"
+              : "running";
+        pushUpdateLog(level, msg);
+        setUpdateStatus(msg);
+
+        if (p.final) {
+          setUpdateLoading(false);
+          if (state === "ok" || state === "success") {
+            void fetch("/api/network/bump-version", {
+              method: "POST",
+              credentials: "include",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ deviceId: selectedDeviceId }),
+            })
+              .then((r) => r.json())
+              .then((d) => {
+                if (d?.agentVersion) {
+                  pushUpdateLog("ok", `Agent version updated to v${d.agentVersion}`);
+                  setUpdateStatus(`Agent successfully updated to v${d.agentVersion}`);
+                  setDevices((prev) =>
+                    prev.map((dev) =>
+                      dev.deviceId === selectedDeviceId ? { ...dev, agentVersion: d.agentVersion } : dev
+                    )
+                  );
+                }
+              })
+              .catch(() => {});
+          }
+        }
+        return;
+      }
+
+      if (type === "sys_error" && action === "UPDATE_AGENT") {
+        const msg = String(p.message || "Update failed on agent");
+        pushUpdateLog("fail", msg);
+        setUpdateStatus(msg);
+        setUpdateLoading(false);
+        return;
+      }
+      if (type === "sys_ack" && action === "UPDATE_AGENT") {
+        const msg = String(p.message || "Update acknowledged by agent");
+        if (p.status === "error") {
+          pushUpdateLog("fail", msg);
+          setUpdateStatus(msg);
+          setUpdateLoading(false);
+        } else {
+          pushUpdateLog("ok", msg);
+          setUpdateStatus(msg);
+        }
+      }
+    });
+  }, [showUpdateModal, selectedDeviceId]);
+
   const handleUpdateAgent = async () => {
     if (!selectedDeviceId) return;
     setUpdateLoading(true);
     setUpdateStatus(null);
+    setUpdateLogs([]);
+    const curVer = selectedDevice?.agentVersion || "1.1";
+    pushUpdateLog("running", `Starting update from v${curVer} on ${selectedDevice?.hostname || selectedDeviceId}…`);
     try {
-      const url = updateApkUrl.trim() || "/api/agent/download?platform=android&flavor=full";
+      const plat = String(selectedDevice?.platform || "windows").toLowerCase();
+      const relPath =
+        plat === "mac" || plat === "macos" || plat === "darwin"
+          ? "/api/agent/download?platform=mac&format=binary"
+          : plat === "linux"
+            ? "/api/agent/download?platform=linux"
+            : plat === "android"
+              ? "/api/agent/download?platform=android&flavor=full"
+              : "/api/agent/download?platform=windows";
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const url = `${origin}${relPath}`;
+      pushUpdateLog("running", `Dispatching UPDATE_AGENT (${plat})`);
       const dispatched = gatewayClient.dispatch("UPDATE_AGENT", selectedDeviceId, {
         download_url: url,
         downloadUrl: url,
       });
       if (dispatched) {
-        setUpdateStatus("Update payload successfully dispatched! Agent is downloading full APK.");
+        pushUpdateLog("ok", "Command sent to gateway — waiting for agent download & restart…");
+        setUpdateStatus("Update payload dispatched! Watching live agent logs…");
         setAdminBanner({
           text: `Agent update command dispatched to ${selectedDevice?.hostname || selectedDeviceId}`,
           type: "success"
         });
-        setTimeout(() => {
-          setShowUpdateModal(false);
-          setUpdateStatus(null);
-        }, 1500);
       } else {
+        pushUpdateLog("fail", "Gateway connection offline — could not deliver command.");
         setUpdateStatus("Gateway connection offline — could not deliver command.");
+        setUpdateLoading(false);
       }
     } catch (err: any) {
-      setUpdateStatus(err?.message || "Failed to trigger update.");
-    } finally {
+      const msg = err?.message || "Failed to trigger update.";
+      pushUpdateLog("fail", msg);
+      setUpdateStatus(msg);
       setUpdateLoading(false);
     }
   };
@@ -249,27 +340,27 @@ function DevicesPageContent() {
     if (!selectedDeviceId) return;
     setDeleteLoading(true);
     try {
-      // 1. Dispatch UNINSTALL_AGENT to device
-      gatewayClient.dispatch("UNINSTALL_AGENT", selectedDeviceId, {
+      // Dispatch UNINSTALL_AGENT so target spawns a detached process to wipe agent + watchdog + local files
+      const dispatched = gatewayClient.dispatch("UNINSTALL_AGENT", selectedDeviceId, {
         uninstall: true,
         removeAdmin: true,
+        wipeWatchdog: true,
       });
 
-      // 2. Call backend delete endpoint
-      await fetch(`/api/network/devices/${encodeURIComponent(selectedDeviceId)}`, {
-        method: "DELETE",
-      }).catch(() => {});
+      if (!dispatched) {
+        throw new Error("Gateway connection offline — could not reach agent.");
+      }
 
-      // 3. Update local state
-      setDevices((prev) => prev.filter((d) => d.deviceId !== selectedDeviceId));
+      setDevices((prev) =>
+        prev.map((d) => (d.deviceId === selectedDeviceId ? { ...d, status: "offline" } : d))
+      );
       setAdminBanner({
-        text: `Device ${selectedDeviceId} has been deleted and uninstalled.`,
-        type: "success"
+        text: `Uninstall command sent to ${selectedDevice?.hostname || selectedDeviceId} — agent, watchdog, and local files are being wiped from the target system (DB record preserved).`,
+        type: "success",
       });
-      setSelectedDeviceId("");
       setShowDeleteModal(false);
     } catch (err: any) {
-      alert("Failed to delete device: " + (err?.message || "Unknown error"));
+      alert("Failed to trigger uninstall: " + (err?.message || "Unknown error"));
     } finally {
       setDeleteLoading(false);
     }
@@ -793,53 +884,51 @@ if (loadingDevices && devices.length === 0) {
                   )}
 
                   {/* DEVICE ADMINISTRATOR & SECURITY CONTROL PANEL */}
-                  <Card className="p-5 bg-gradient-to-r from-card/90 via-card/60 to-card/90 backdrop-blur-md border border-border/80 shadow-lg rounded-2xl">
+                  <Card className="p-4 border border-border bg-card rounded-xl shadow-none">
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                      <div className="flex items-center gap-3">
-                        <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                          <ShieldCheck className="w-6 h-6" />
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="p-2 rounded-lg bg-muted text-foreground border border-border shrink-0">
+                          <ShieldCheck className="w-5 h-5" />
                         </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h3 className="font-semibold text-base text-foreground">Device Administration & Control</h3>
-                            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="font-semibold text-sm text-foreground">Device Administration & Control</h3>
+                            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
                               Admin Enabled
                             </span>
                           </div>
-                          <p className="text-xs text-muted-foreground">
-                            Full APK administrative controls: screen lock PIN/password, agent updates, and safe uninstallation.
+                          <p className="text-xs text-muted-foreground mt-0.5">
+                            Screen lock PIN/password, instant lock, agent updates, and uninstall.
                           </p>
                         </div>
                       </div>
 
                       {/* Action Buttons */}
-                      <div className="flex flex-wrap items-center gap-2">
-                        {/* Set PIN / Password Button */}
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <Button
                           size="sm"
+                          variant="default"
                           onClick={() => {
                             setShowPinModal(true);
                             setPinStatus(null);
                           }}
-                          className="bg-blue-600 hover:bg-blue-500 text-white text-xs h-8 px-3 rounded-lg gap-1.5 shadow-sm"
+                          className="text-xs h-8 px-3 rounded-lg gap-1.5 shadow-none"
                         >
                           <KeyRound className="w-3.5 h-3.5" />
                           Set PIN / Password
                         </Button>
 
-                        {/* Instant Lock Screen Button */}
                         <Button
                           size="sm"
                           variant="outline"
                           onClick={handleInstantLock}
-                          className="border-amber-500/40 text-amber-400 hover:bg-amber-500/10 text-xs h-8 px-3 rounded-lg gap-1.5"
+                          className="border-border text-foreground hover:bg-accent/10 text-xs h-8 px-3 rounded-lg gap-1.5 shadow-none"
                           title="Lock device screen immediately"
                         >
-                          <Lock className="w-3.5 h-3.5 text-amber-400" />
+                          <Lock className="w-3.5 h-3.5" />
                           Lock Screen
                         </Button>
 
-                        {/* Update Agent Button */}
                         <Button
                           size="sm"
                           variant="outline"
@@ -847,21 +936,20 @@ if (loadingDevices && devices.length === 0) {
                             setShowUpdateModal(true);
                             setUpdateStatus(null);
                           }}
-                          className="border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10 text-xs h-8 px-3 rounded-lg gap-1.5"
+                          className="border-border text-foreground hover:bg-accent/10 text-xs h-8 px-3 rounded-lg gap-1.5 shadow-none"
                         >
-                          <DownloadCloud className="w-3.5 h-3.5 text-emerald-400" />
+                          <DownloadCloud className="w-3.5 h-3.5" />
                           Update Agent
                         </Button>
 
-                        {/* Delete / Uninstall Button */}
                         <Button
                           size="sm"
                           variant="destructive"
                           onClick={() => setShowDeleteModal(true)}
-                          className="bg-rose-600/90 hover:bg-rose-600 text-white text-xs h-8 px-3 rounded-lg gap-1.5 shadow-sm"
+                          className="text-xs h-8 px-3 rounded-lg gap-1.5 shadow-none"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
-                          Delete / Uninstall
+                          Delete
                         </Button>
                       </div>
                     </div>
@@ -884,18 +972,6 @@ if (loadingDevices && devices.length === 0) {
                             <p className="text-xs text-muted-foreground font-mono">Hardware & System Telemetry</p>
                           </div>
                         </div>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setShowDiagnoseModal(true);
-                            setDiagnosticResult(null);
-                          }}
-                          className="gap-1.5 text-xs h-8 rounded-lg border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10"
-                        >
-                          <Stethoscope className="w-3.5 h-3.5 text-emerald-500" />
-                          Deep Diagnose & Heal
-                        </Button>
                       </div>
 
                       <div className="grid grid-cols-2 gap-y-4 gap-x-6 text-sm">
@@ -947,6 +1023,10 @@ if (loadingDevices && devices.length === 0) {
                           <span className="text-muted-foreground block text-xs font-mono uppercase tracking-wider mb-1">Username</span>
                           <span className="font-medium text-foreground">{selectedDevice.username || "N/A"}</span>
                         </div>
+                        <div>
+                          <span className="text-muted-foreground block text-xs font-mono uppercase tracking-wider mb-1">Zenvora Version</span>
+                          <span className="font-medium text-foreground font-mono">v{selectedDevice.agentVersion || "1.1"}</span>
+                        </div>
                       </div>
                     </Card>
 
@@ -983,7 +1063,11 @@ if (loadingDevices && devices.length === 0) {
                         </div>
                         <div>
                           <span className="text-muted-foreground block text-xs font-mono uppercase tracking-wider mb-1">Interface Port</span>
-                          <span className="font-medium text-foreground font-mono">{selectedDevice.clientPort || "N/A"}</span>
+                          <span className="font-medium text-foreground font-mono">
+                            {selectedDevice.clientPort && selectedDevice.clientPort > 0
+                              ? selectedDevice.clientPort
+                              : "WS :3000"}
+                          </span>
                         </div>
                         <div>
                           <span className="text-muted-foreground block text-xs font-mono uppercase tracking-wider mb-1">Last Sync Connection</span>
@@ -1670,33 +1754,40 @@ if (loadingDevices && devices.length === 0) {
               <div>
                 <h3 className="text-lg font-bold text-foreground">Update Device Agent</h3>
                 <p className="text-xs text-muted-foreground">
-                  Deploy latest Full APK to {selectedDevice?.hostname || selectedDeviceId}.
+                  Update {selectedDevice?.hostname || selectedDeviceId} ({selectedDevice?.platform || "device"}) from v{selectedDevice?.agentVersion || "1.1"}.
                 </p>
               </div>
             </div>
 
-            <div className="space-y-3 mb-5">
-              <label className="text-xs font-semibold text-foreground block">
-                APK Download URL (Full APK):
-              </label>
-              <input
-                type="text"
-                value={updateApkUrl}
-                onChange={(e) => setUpdateApkUrl(e.target.value)}
-                placeholder="/api/agent/download?platform=android&flavor=full"
-                className="w-full px-3 py-2 text-xs bg-muted/30 border border-border rounded-lg text-foreground focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
-              />
-              <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-xs text-emerald-300">
-                <span className="font-semibold block mb-0.5">Zen Installer / Full Flavor</span>
-                Installs the Full Enterprise APK with Administrator privileges, screen control, and device locking.
+            {updateLogs.length > 0 && (
+              <div className="mb-4 max-h-40 overflow-y-auto rounded-lg border border-border bg-muted/40 p-2.5 font-mono text-[11px] space-y-1">
+                {updateLogs.map((entry, idx) => (
+                  <div key={idx} className="flex items-start gap-2">
+                    <span className="text-muted-foreground shrink-0">[{entry.at}]</span>
+                    <span
+                      className={
+                        entry.state === "ok"
+                          ? "text-emerald-500"
+                          : entry.state === "fail"
+                            ? "text-rose-500"
+                            : "text-sky-500"
+                      }
+                    >
+                      {entry.state === "ok" ? "[OK]" : entry.state === "fail" ? "[ERR]" : "[…]"}
+                    </span>
+                    <span className="text-foreground break-all">{entry.message}</span>
+                  </div>
+                ))}
               </div>
-            </div>
+            )}
 
             {updateStatus && (
               <div className={`p-2.5 rounded-lg text-xs mb-4 ${
-                updateStatus.includes("successfully")
-                  ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
-                  : "bg-rose-500/10 text-rose-400 border border-rose-500/20"
+                updateStatus.toLowerCase().includes("fail") || updateStatus.toLowerCase().includes("error") || updateStatus.toLowerCase().includes("offline")
+                  ? "bg-rose-500/10 text-rose-400 border border-rose-500/20"
+                  : updateStatus.toLowerCase().includes("successfully") || updateStatus.toLowerCase().includes("complete")
+                    ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
+                    : "bg-sky-500/10 text-sky-400 border border-sky-500/20"
               }`}>
                 {updateStatus}
               </div>
@@ -1752,8 +1843,8 @@ if (loadingDevices && devices.length === 0) {
               <p>This action will:</p>
               <ul className="list-disc pl-5 space-y-1 text-foreground/90">
                 <li>Send an uninstallation signal to the agent device</li>
-                <li>Deactivate Device Administrator privileges on the phone</li>
-                <li>Remove device telemetry and registration from the dashboard</li>
+                <li>Spawn a detached process to stop &amp; remove the agent, watchdog, and local files</li>
+                <li>Preserve the device record in your database (status will switch to offline)</li>
               </ul>
               <div className="p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl text-rose-300 text-[11px] mt-2">
                 This action cannot be undone. To reconnect, the agent must be reinstalled.

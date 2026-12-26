@@ -117,7 +117,7 @@ async function verifyUserToken(token) {
         if (role === 'admin') {
             const isMaster = await isUserMasterAdmin(payload.email || user.email);
             if (isMaster) {
-                adminUnlocked = true;
+                adminUnlocked = payload.adminUnlocked === true;
             } else {
                 role = 'user';
                 adminUnlocked = false;
@@ -196,11 +196,15 @@ async function clearUserAuthSession(userId) {
     return true;
 }
 
-function authCookieOptions() {
-    const secure = process.env.NODE_ENV === 'production';
+function authCookieOptions(req) {
+    const forwardedProto = String(req?.headers?.['x-forwarded-proto'] || '')
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+    const isHttps = req ? Boolean(req.secure || forwardedProto === 'https') : process.env.NODE_ENV === 'production';
     return {
         httpOnly: true,
-        secure,
+        secure: isHttps,
         sameSite: 'lax',
         path: '/',
         maxAge: 7 * 24 * 60 * 60 * 1000

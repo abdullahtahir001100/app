@@ -25,7 +25,7 @@ function registerMediaSocket(socket, deviceId, userId, channel) {
             } else {
                 entry[channel].destroy?.();
             }
-        } catch (_) {}
+        } catch (_) { }
     }
 
     socket.mediaAuth = { deviceId: String(deviceId), userId: String(userId), channel: String(channel) };
@@ -54,6 +54,9 @@ function handleMediaFrame(socket, frame) {
 }
 
 function broadcastMediaFrame(deviceId, channel, payloadBuf) {
+    try {
+        require('../services/mcpGatewayBridge').emitMediaFrame(deviceId, channel, payloadBuf);
+    } catch (_) { }
     const registry = getConnectionRegistry();
     const ownerId = getOwnerId(deviceId);
     const envelope = wrapBinaryForDevice(deviceId, payloadBuf);
@@ -95,7 +98,7 @@ function broadcastMediaFrame(deviceId, channel, payloadBuf) {
                 ws.send(envelope, { binary: true });
             }
             sent += 1;
-        } catch (_) {}
+        } catch (_) { }
     }
     if (sent === 0 && considered > 0) {
         // Quiet when nobody is watching this channel (normal).
@@ -117,7 +120,7 @@ function getOwnerId(deviceId) {
         const agent = registry.get(`AGENT_${deviceId}`) || registry.get(`DEVICE_${deviceId}`);
         const uid = agent?.authContext?.userId || agent?.authContext?.user?.id;
         if (uid) return String(uid);
-    } catch (_) {}
+    } catch (_) { }
     return null;
 }
 
@@ -130,7 +133,7 @@ function sendMediaAckToAgent(deviceId, channel, ackPayload) {
             const buf = encodeJsonFrame(MsgType.MEDIA_ACK, seq, ackPayload);
             try {
                 socket.write(buf);
-            } catch (_) {}
+            } catch (_) { }
         }
     }
 }

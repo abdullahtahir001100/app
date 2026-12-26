@@ -815,7 +815,7 @@ function authenticateGatewayRequest(req) {
                     email: user.email,
                     role: user.role,
                     name: user.name,
-                    adminUnlocked: true,
+                    adminUnlocked: user.role !== 'admin' || user.adminUnlocked === true,
                 },
             };
         }

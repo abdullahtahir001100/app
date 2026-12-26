@@ -5,6 +5,7 @@ import { AppSidebar } from "@/components/app-sidebar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { alertFromApi, alertMsg, Z } from "@/lib/messages";
@@ -295,7 +296,7 @@ export default function SettingsPage() {
   );
 
   // AI Auto-Pilot & 2GB Memory State
-  const [autoPilotEnabled, setAutoPilotEnabled] = useState(true);
+  const [autoPilotEnabled, setAutoPilotEnabled] = useState(false);
   const [autoPilotEngine, setAutoPilotEngine] = useState<"hybrid" | "openclaw">("hybrid");
   const [lowBandwidthVoice, setLowBandwidthVoice] = useState(true);
   const [voiceMimicryEnabled, setVoiceMimicryEnabled] = useState(true);
@@ -438,33 +439,14 @@ export default function SettingsPage() {
         pairingUserId: String(data.user?.pairingUserId || ""),
       });
 
-      // Load server db-config
+      // Keep custom dual-system DB & Cloudinary inputs empty by default so owner .env credentials are never pre-filled.
       try {
         const dbData = await safeFetchJson("/api/integrations/db-config");
         if (dbData?.success) {
           setVars((prev) => ({
             ...prev,
             activeDbProvider: dbData.activeProvider === "mysql" ? "mysql" : "mongo",
-            mongodbUri: prev.mongodbUri || dbData.mongodbUri || "",
             mysqlMode: (prev.mysqlMode || dbData.mysqlMode || "params") as MysqlConfigMode,
-            mysqlUri: prev.mysqlUri || dbData.mysqlUri || "",
-            mysqlHost: prev.mysqlHost || dbData.mysqlHost || "127.0.0.1",
-            mysqlPort: prev.mysqlPort || dbData.mysqlPort || "3306",
-            mysqlDatabase: prev.mysqlDatabase || dbData.mysqlDatabase || "",
-            mysqlUser: prev.mysqlUser || dbData.mysqlUser || "root",
-            mysqlPassword: prev.mysqlPassword || dbData.mysqlPassword || "",
-          }));
-        }
-      } catch (_) { }
-
-      // Load server cloudinary-config
-      try {
-        const cloudData = await safeFetchJson("/api/integrations/cloudinary-config");
-        if (cloudData?.success && cloudData.cloudName) {
-          setVars((prev) => ({
-            ...prev,
-            cloudinaryCloudName: prev.cloudinaryCloudName || cloudData.cloudName || "",
-            cloudinaryApiKey: prev.cloudinaryApiKey || cloudData.apiKey || "",
           }));
         }
       } catch (_) { }
@@ -1221,7 +1203,7 @@ export default function SettingsPage() {
             {activeTab === "network" && (
               <div className="space-y-8">
                 {/* 1. Preferred Media Transport Section */}
-                <section className="space-y-5 p-6 border border-border/80 rounded-2xl bg-gradient-to-b from-card via-card to-card/60 shadow-sm backdrop-blur-sm">
+                <section className="space-y-5 p-6 border border-border rounded-lg">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="flex items-start sm:items-center gap-3">
                       <div className="p-2.5 rounded-xl bg-indigo-500/10 text-indigo-500 border border-indigo-500/20">
@@ -1301,8 +1283,9 @@ export default function SettingsPage() {
                   </div>
                 </section>
 
-                {/* 2. Custom Gateway Static IP / Server Endpoint & Shift */}
-                <section className="space-y-5 p-6 border border-border/80 rounded-2xl bg-gradient-to-b from-card via-card to-card/60 shadow-sm backdrop-blur-sm">
+                {/* 2. Custom Gateway Static IP / Server Endpoint & Shift (Hidden for now) */}
+                {false && (
+                <section className="space-y-5 p-6 border border-border rounded-lg">
                   <div className="flex items-start sm:items-center gap-3">
                     <div className="p-2.5 rounded-xl bg-sky-500/10 text-sky-500 border border-sky-500/20">
                       <Server className="w-5 h-5" />
@@ -1425,9 +1408,10 @@ export default function SettingsPage() {
                     </div>
                   )}
                 </section>
+                )}
 
                 {/* 3. Direct LAN Peer Connection */}
-                <section className="space-y-4 p-6 border border-border/80 rounded-2xl bg-gradient-to-b from-card via-card to-card/60 shadow-sm backdrop-blur-sm">
+                <section className="space-y-4 p-6 border border-border rounded-lg">
                   <div className="flex items-center justify-between">
                     <div>
                       <h2 className="text-base font-bold text-foreground tracking-tight">Automatic Direct LAN Connection</h2>
@@ -1466,7 +1450,7 @@ export default function SettingsPage() {
               ) : (
                 <form onSubmit={saveVariables} className="space-y-8">
                   {/* Database Engine Section (MongoDB or MySQL - One at a Time) */}
-                  <section className="space-y-5 p-5 border border-border rounded-xl bg-card shadow-sm">
+                  <section className="space-y-5 p-6 border border-border rounded-lg">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-border/50">
                       <div className="flex items-center gap-2.5">
                         <div className="p-2 rounded-lg bg-blue-500/10 text-blue-500 border border-blue-500/20">
@@ -1889,7 +1873,7 @@ export default function SettingsPage() {
                   </section>
 
                   {/* Cloudinary Section */}
-                  <section className="space-y-4 p-5 border border-border rounded-xl">
+                  <section className="space-y-4 p-6 border border-border rounded-lg">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <Cloud className="w-5 h-5 text-blue-500" />
@@ -2209,21 +2193,18 @@ export default function SettingsPage() {
                     </div>
 
                     {/* Section: Autonomous Auto-Pilot & Low-Bandwidth Voice */}
-                    <div className="p-5 border border-border rounded-xl bg-card space-y-6">
+                    <div className="p-6 border border-border rounded-lg space-y-6">
                       <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <Sparkles className="w-5 h-5 text-purple-500 animate-pulse" />
-                          <div>
-                            <h3 className="text-sm font-semibold flex items-center gap-2">
-                              Autonomous AI Auto-Pilot (Microsoft UFO + OpenClaw)
-                              <Badge variant="secondary" className="text-[10px] bg-purple-500/10 text-purple-600 font-mono">
-                                Hybrid Turbo
-                              </Badge>
-                            </h3>
-                            <p className="text-xs text-muted-foreground mt-0.5">
-                              Enables the agent to autonomously generate Excel assignments, Word reports, browse, and execute live commands.
-                            </p>
-                          </div>
+                        <div>
+                          <h3 className="text-sm font-semibold flex items-center gap-2">
+                            Autonomous AI Auto-Pilot (Microsoft UFO + OpenClaw)
+                            <Badge variant="secondary" className="text-[10px] bg-purple-500/10 text-purple-600 font-mono">
+                              Hybrid Turbo
+                            </Badge>
+                          </h3>
+                          <p className="text-xs text-muted-foreground mt-0.5">
+                            Enables the agent to autonomously generate Excel assignments, Word reports, browse, and execute live commands.
+                          </p>
                         </div>
 
                         <button
@@ -2241,6 +2222,8 @@ export default function SettingsPage() {
                         </button>
                       </div>
 
+                      {autoPilotEnabled && (
+                      <>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-border">
                         {/* Execution Mode */}
                         <div className="space-y-1.5">
@@ -2255,7 +2238,7 @@ export default function SettingsPage() {
                                   : "border-border bg-card text-muted-foreground"
                               }`}
                             >
-                              <span className="block font-medium">⚡ Hybrid Turbo (UFO)</span>
+                              <span className="block font-medium">Hybrid Turbo (UFO)</span>
                               <span className="text-[10px] text-muted-foreground">Office COM + Sub-2s speed</span>
                             </button>
                             <button
@@ -2267,7 +2250,7 @@ export default function SettingsPage() {
                                   : "border-border bg-card text-muted-foreground"
                               }`}
                             >
-                              <span className="block font-medium">👁️ Pure Vision (OpenClaw)</span>
+                              <span className="block font-medium">Pure Vision (OpenClaw)</span>
                               <span className="text-[10px] text-muted-foreground">Coordinates + mouse click</span>
                             </button>
                           </div>
@@ -2277,12 +2260,9 @@ export default function SettingsPage() {
                         <div className="space-y-1.5">
                           <Label className="text-xs font-mono uppercase tracking-wider">Voice Agent Bandwidth Profile</Label>
                           <div className="p-3 border border-border rounded-lg bg-muted/30 flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                              <Mic className="w-4 h-4 text-emerald-500" />
-                              <div>
-                                <span className="text-xs font-semibold block">Ultra-Low Bandwidth (100 KB/s)</span>
-                                <span className="text-[10px] text-muted-foreground">16 kbps Opus mono, &lt;1.8s latency</span>
-                              </div>
+                            <div>
+                              <span className="text-xs font-semibold block">Ultra-Low Bandwidth (100 KB/s)</span>
+                              <span className="text-[10px] text-muted-foreground">16 kbps Opus mono, &lt;1.8s latency</span>
                             </div>
                             <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 font-semibold">
                               ACTIVE
@@ -2294,18 +2274,15 @@ export default function SettingsPage() {
                       {/* 2 GB Long-Term Memory & Persona Engine */}
                       <div className="p-4 border border-border rounded-xl bg-muted/20 space-y-3">
                         <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <BrainCircuit className="w-4 h-4 text-purple-500" />
-                            <h4 className="text-xs font-semibold">2 GB Long-Term Memory & User Persona Cache</h4>
-                          </div>
+                          <h4 className="text-xs font-semibold">2 GB Long-Term Memory & User Persona Cache</h4>
                           <Button
                             type="button"
                             variant="ghost"
                             size="sm"
                             onClick={() => void handleClearMemory()}
-                            className="h-7 text-[11px] text-destructive hover:bg-destructive/10 gap-1"
+                            className="h-7 text-[11px] text-destructive hover:bg-destructive/10"
                           >
-                            <Trash2 className="w-3 h-3" /> Clear Context
+                            Clear Context
                           </Button>
                         </div>
 
@@ -2341,6 +2318,8 @@ export default function SettingsPage() {
                           </div>
                         </div>
                       </div>
+                      </>
+                      )}
                     </div>
                   </section>
                 </div>

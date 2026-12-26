@@ -43,6 +43,7 @@ export function pathToPageKey(pathname: string): string | null {
   if (pathname.startsWith("/notifications")) return "notifications";
   if (pathname.startsWith("/settings")) return "settings";
   if (pathname.startsWith("/architecture")) return "architecture";
+  if (pathname.startsWith("/mcp-access")) return "mcp";
   if (pathname.startsWith("/devices")) return "devices";
   if (pathname.startsWith("/dashboard")) return "dashboard";
   return null;

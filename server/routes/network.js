@@ -182,6 +182,8 @@ router.get('/live-agents', attachUser, requireUserIdOwnership, async (req, res) 
                 status: overlayDeviceStatus(deviceId, record.platform, record.lastAndroidBeatAt, isLive, registry),
                 localIp: record.localIp || '',
                 publicIp: record.publicIp || '',
+                clientPort: typeof record.clientPort === 'number' ? record.clientPort : 0,
+                agentVersion: record.agentVersion || '1.1',
                 battery: metricPercent(record.battery),
                 storage: metricPercent(record.storage),
                 network: record.network || '',
@@ -205,6 +207,25 @@ router.get('/live-agents', attachUser, requireUserIdOwnership, async (req, res) 
         res.status(200).json({ success: true, devices });
     } catch (error) {
         res.status(500).json({ success: false, devices: [], message: error.message });
+    }
+});
+
+router.post('/bump-version', attachUser, async (req, res) => {
+    try {
+        const deviceId = String(req.body?.deviceId || '').trim();
+        if (!deviceId) return res.status(400).json({ success: false, message: 'deviceId required' });
+        const dev = await Device.findOne({ deviceId });
+        if (!dev) return res.status(404).json({ success: false, message: 'Device not found' });
+        const cur = String(dev.agentVersion || '1.1').trim();
+        const parts = cur.split('.');
+        const major = Number(parts[0]) || 1;
+        const minor = (Number(parts[1]) || 1) + 1;
+        const nextVersion = `${major}.${minor}`;
+        dev.agentVersion = nextVersion;
+        await dev.save();
+        return res.status(200).json({ success: true, agentVersion: nextVersion });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
     }
 });
 

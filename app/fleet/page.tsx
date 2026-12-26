@@ -6,6 +6,7 @@ import { FullPageLoader } from "@/components/full-page-loader";
 import { useFeatureAccess } from "@/hooks/use-feature-access";
 import { Button } from "@/components/ui/button";
 import { useGateway } from "@/hooks/use-gateway";
+import { MediaGatewayClient } from "@/lib/media-gateway-client";
 import { unwrapDeviceBinaryFrame } from "@/lib/binary-frame";
 import type { DeviceOption } from "@/lib/gateway-client";
 import {
@@ -13,9 +14,11 @@ import {
   Maximize2,
   Minus,
   MousePointerClick,
+  Play,
   Plus,
   RefreshCw,
   Search,
+  Square,
   Wifi,
   WifiOff,
 } from "lucide-react";
@@ -53,6 +56,7 @@ export default function FleetPage() {
     refreshDevices,
     subscribe,
     ensureConnected,
+    isDeviceOnline,
   } = useGateway();
 
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -61,6 +65,7 @@ export default function FleetPage() {
   const [scale, setScale] = useState(1);
   const [query, setQuery] = useState("");
   const [onlyOnline, setOnlyOnline] = useState(false);
+  const [streamingEnabled, setStreamingEnabled] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   // Per-device canvas elements + latest-frame buffers for the paint pump.
@@ -73,12 +78,18 @@ export default function FleetPage() {
 
   // Devices we've asked to stream right now (so we can STOP when they scroll away).
   const streamingRef = useRef<Set<string>>(new Set());
+  const mediaClientsRef = useRef<Map<string, MediaGatewayClient>>(new Map());
+
+  const checkOnline = useCallback(
+    (d: DeviceOption) => isDeviceOnline(d.value) || d.status === "online",
+    [isDeviceOnline]
+  );
 
   // ---- filtered + sorted device list (online first, then by label) ----
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = devices.filter((d) => {
-      if (onlyOnline && d.status !== "online") return false;
+      if (onlyOnline && !checkOnline(d)) return false;
       if (!q) return true;
       return (
         d.label?.toLowerCase().includes(q) ||
@@ -89,12 +100,12 @@ export default function FleetPage() {
       );
     });
     return [...list].sort((a, b) => {
-      const ao = a.status === "online" ? 0 : 1;
-      const bo = b.status === "online" ? 0 : 1;
+      const ao = checkOnline(a) ? 0 : 1;
+      const bo = checkOnline(b) ? 0 : 1;
       if (ao !== bo) return ao - bo;
       return (a.label || a.value).localeCompare(b.label || b.value);
     });
-  }, [devices, query, onlyOnline]);
+  }, [devices, query, onlyOnline, checkOnline]);
 
   const cols = useMemo(() => Math.max(1, Math.ceil(Math.sqrt(filtered.length || 1))), [filtered.length]);
   const rows = useMemo(() => Math.max(1, Math.ceil((filtered.length || 1) / cols)), [filtered.length, cols]);
@@ -126,7 +137,11 @@ export default function FleetPage() {
   useEffect(() => {
     ensureConnected();
     void refreshDevices(true);
-  }, [ensureConnected, refreshDevices]);
+    const id = setInterval(() => {
+      void refreshDevices(true);
+    }, 5000);
+    return () => clearInterval(id);
+  }, [ensureConnected, refreshDevices, isConnected]);
 
   // ---- which tiles are inside (or near) the viewport ----
   const visibleIds = useMemo(() => {
@@ -161,23 +176,38 @@ export default function FleetPage() {
   const gatewayDispatchRef = useRef(gatewayDispatch);
   gatewayDispatchRef.current = gatewayDispatch;
 
+  const handleMediaBinaryRef = useRef<(deviceId: string, data: ArrayBuffer | Blob) => void>(() => {});
+
   useEffect(() => {
+    if (!isConnected) return;
     const want = new Set<string>();
-    for (const id of visibleIds.streamable) {
-      const dev = filtered.find((d) => d.value === id);
-      if (dev && dev.status === "online") want.add(id);
+    if (streamingEnabled) {
+      for (const id of visibleIds.streamable) {
+        const dev = filtered.find((d) => d.value === id);
+        if (dev && checkOnline(dev)) want.add(id);
+      }
     }
 
     const current = streamingRef.current;
+    let changed = false;
     // START newly-wanted devices.
     for (const id of want) {
       if (!current.has(id)) {
-        gatewayDispatchRef.current(
+        const res = gatewayDispatchRef.current(
           "START_SCREEN_STREAM",
           { quality: THUMB_QUALITY, target_fps: THUMB_FPS, max_width: THUMB_MAX_WIDTH },
           id
         );
-        current.add(id);
+        if (res.ok) {
+          current.add(id);
+          changed = true;
+          if (!mediaClientsRef.current.has(id)) {
+            const mc = new MediaGatewayClient();
+            mc.subscribe((data) => handleMediaBinaryRef.current(id, data));
+            void mc.connect(id, "screen");
+            mediaClientsRef.current.set(id, mc);
+          }
+        }
       }
     }
     // STOP devices that left the streamable set.
@@ -185,12 +215,37 @@ export default function FleetPage() {
       if (!want.has(id)) {
         gatewayDispatchRef.current("STOP_SCREEN_STREAM", {}, id);
         current.delete(id);
+        changed = true;
+        const mc = mediaClientsRef.current.get(id);
+        if (mc) {
+          mc.disconnect();
+          mediaClientsRef.current.delete(id);
+        }
         latestFrameRef.current.delete(id);
         dirtyRef.current.delete(id);
-        if (liveDeviceRef.current.delete(id)) forceRerender((n) => n + 1);
+        liveDeviceRef.current.delete(id);
       }
     }
-  }, [visibleIds, filtered]);
+    if (changed) forceRerender((n) => n + 1);
+  }, [visibleIds, filtered, isConnected, streamingEnabled, checkOnline]);
+
+  // Retry START_SCREEN_STREAM every 3s for any streaming tile that has not received a frame yet
+  // (e.g. if agent /ws/gateway was briefly reconnecting or /ws/media was still subscribing).
+  useEffect(() => {
+    if (!streamingEnabled || !isConnected) return;
+    const timer = window.setInterval(() => {
+      for (const id of Array.from(streamingRef.current)) {
+        if (!liveDeviceRef.current.has(id)) {
+          gatewayDispatchRef.current(
+            "START_SCREEN_STREAM",
+            { quality: THUMB_QUALITY, target_fps: THUMB_FPS, max_width: THUMB_MAX_WIDTH },
+            id
+          );
+        }
+      }
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [streamingEnabled, isConnected]);
 
   // Stop everything on unmount.
   useEffect(() => {
@@ -198,6 +253,10 @@ export default function FleetPage() {
       for (const id of Array.from(streamingRef.current)) {
         gatewayDispatchRef.current("STOP_SCREEN_STREAM", {}, id);
       }
+      for (const mc of mediaClientsRef.current.values()) {
+        mc.disconnect();
+      }
+      mediaClientsRef.current.clear();
       streamingRef.current.clear();
     };
   }, []);
@@ -226,7 +285,7 @@ export default function FleetPage() {
               c.width = bitmap.width;
               c.height = bitmap.height;
             }
-            const ctx = c.getContext("2d", { alpha: false, desynchronized: true });
+            const ctx = c.getContext("2d", { alpha: false });
             if (!ctx) {
               bitmap.close();
               return;
@@ -243,28 +302,38 @@ export default function FleetPage() {
     });
   }, []);
 
-  // ---- receive binary frames from the single gateway socket ----
+  // ---- receive binary frames from /ws/media and /ws/gateway ----
   useEffect(() => {
+    const paintFrameBytes = (fallbackDeviceId: string | null, rawBuf: Uint8Array) => {
+      const unwrapped = unwrapDeviceBinaryFrame(rawBuf);
+      const deviceId = unwrapped.deviceId || fallbackDeviceId;
+      const frame = unwrapped.deviceId ? unwrapped.frame : rawBuf;
+      if (!deviceId || frame.length < 2) return;
+      const frameType = frame[0];
+      if (frameType !== FRAME_SCREEN_STREAM && frameType !== FRAME_SCREEN_SNAPSHOT) return;
+      if (!streamingRef.current.has(deviceId)) return;
+      const jpeg = frame[0] === 0xff && frame[1] === 0xd8 ? frame : frame.subarray(1);
+      if (jpeg.length < 100) return;
+      latestFrameRef.current.set(deviceId, { blob: new Blob([jpeg.slice()], { type: "image/jpeg" }) });
+      dirtyRef.current.add(deviceId);
+      schedulePaint();
+    };
+
+    handleMediaBinaryRef.current = (devId: string, data: ArrayBuffer | Blob) => {
+      if (data instanceof Blob) {
+        void data.arrayBuffer().then((raw) => paintFrameBytes(devId, new Uint8Array(raw)));
+      } else {
+        paintFrameBytes(devId, new Uint8Array(data));
+      }
+    };
+
     return subscribe((event) => {
       if (event.type !== "binary" || !event.data) return;
       const data = event.data;
-      const handle = (buf: Uint8Array) => {
-        const { deviceId, frame } = unwrapDeviceBinaryFrame(buf);
-        if (!deviceId || frame.length < 2) return;
-        const frameType = frame[0];
-        if (frameType !== FRAME_SCREEN_STREAM && frameType !== FRAME_SCREEN_SNAPSHOT) return;
-        // Only keep frames for devices we're actively showing.
-        if (!streamingRef.current.has(deviceId)) return;
-        const jpeg = frame.subarray(1);
-        if (jpeg.length < 100) return;
-        latestFrameRef.current.set(deviceId, { blob: new Blob([jpeg.slice()], { type: "image/jpeg" }) });
-        dirtyRef.current.add(deviceId);
-        schedulePaint();
-      };
       if (data instanceof Blob) {
-        void data.arrayBuffer().then((raw) => handle(new Uint8Array(raw)));
+        void data.arrayBuffer().then((raw) => paintFrameBytes(null, new Uint8Array(raw)));
       } else {
-        handle(new Uint8Array(data));
+        paintFrameBytes(null, new Uint8Array(data));
       }
     });
   }, [subscribe, schedulePaint]);
@@ -351,7 +420,7 @@ export default function FleetPage() {
     router.push(`/cockpit?device=${encodeURIComponent(id)}`);
   };
 
-  const onlineCount = devices.filter((d) => d.status === "online").length;
+  const onlineCount = devices.filter((d) => checkOnline(d)).length;
 
   if (loading) {
     return <FullPageLoader message="Verifying fleet grid access…" />;
@@ -418,6 +487,27 @@ export default function FleetPage() {
             >
               {onlyOnline ? "Online only" : "All devices"}
             </Button>
+            <Button
+              size="sm"
+              variant={streamingEnabled ? "default" : "outline"}
+              onClick={() => {
+                void refreshDevices(true);
+                setStreamingEnabled(true);
+              }}
+              disabled={streamingEnabled}
+              className="gap-1.5"
+            >
+              <Play className="h-3.5 w-3.5" /> Start All
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setStreamingEnabled(false)}
+              disabled={!streamingEnabled}
+              className="gap-1.5 border-border"
+            >
+              <Square className="h-3.5 w-3.5" /> Stop All
+            </Button>
             <Button size="sm" variant="outline" className="border-border" onClick={() => void refreshDevices(true)}>
               <RefreshCw className="h-3.5 w-3.5" />
             </Button>
@@ -438,11 +528,6 @@ export default function FleetPage() {
               <Maximize2 className="h-3.5 w-3.5" />
             </Button>
           </div>
-          <p className="mt-2 text-xs text-muted-foreground font-mono flex items-center gap-1.5">
-            <MousePointerClick className="h-3 w-3" />
-            Drag to pan · scroll to zoom · click a screen to open its cockpit · live previews:{" "}
-            {Math.min(visibleIds.streamable.size, MAX_LIVE_STREAMS)} (capped at {MAX_LIVE_STREAMS})
-          </p>
         </div>
 
         {/* Canvas */}
@@ -474,6 +559,7 @@ export default function FleetPage() {
                     x={p.x}
                     y={p.y}
                     render={isVisible}
+                    online={checkOnline(d)}
                     isStreaming={streamingRef.current.has(d.value)}
                     isLive={liveDeviceRef.current.has(d.value)}
                     registerCanvas={(el) => {
@@ -504,6 +590,7 @@ function FleetTile({
   x,
   y,
   render,
+  online,
   isStreaming,
   isLive,
   registerCanvas,
@@ -513,12 +600,12 @@ function FleetTile({
   x: number;
   y: number;
   render: boolean;
+  online: boolean;
   isStreaming: boolean;
   isLive: boolean;
   registerCanvas: (el: HTMLCanvasElement | null) => void;
   onOpen: () => void;
 }) {
-  const online = device.status === "online";
   return (
     <div
       data-tile="1"
@@ -532,8 +619,9 @@ function FleetTile({
           <canvas
             data-tile="1"
             ref={registerCanvas}
-            className="h-full w-full object-contain"
-            style={{ display: isLive ? "block" : "none" }}
+            className={`h-full w-full object-contain transition-opacity duration-150 ${
+              isLive ? "opacity-100" : "opacity-0"
+            }`}
           />
         ) : null}
         {!isLive && (
@@ -541,11 +629,13 @@ function FleetTile({
             <div
               data-tile="1"
               className={`h-8 w-8 rounded-full border-2 ${
-                online ? "border-emerald-400/60 border-t-transparent animate-spin" : "border-white/20"
+                online && isStreaming
+                  ? "border-emerald-400/60 border-t-transparent animate-spin"
+                  : "border-white/20"
               }`}
             />
             <span data-tile="1" className="text-[10px] font-mono">
-              {online ? (isStreaming ? "starting…" : "queued") : "offline"}
+              {online ? (isStreaming ? "starting…" : "paused") : "offline"}
             </span>
           </div>
         )}

@@ -6,7 +6,7 @@ type ZenvoraLogoProps = {
 
 export function ZenvoraLogo({ className }: ZenvoraLogoProps) {
   return (
-    <div className={`relative flex items-center justify-center ${className ?? "w-12 h-12"}`}>
+    <div className={`relative flex items-center justify-center text-sky-400 ${className ?? "w-12 h-12"}`}>
       {/* Animated WiFi rings */}
       <svg
         className="w-full h-full"

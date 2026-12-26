@@ -1,0 +1,33 @@
+services:
+  zenvora:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: zenvora-all-in-one
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+      # Optional: expose internal MongoDB & MySQL if needed externally
+      # - "27017:27017"
+      # - "3306:3306"
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - MONGODB_URI=mongodb://127.0.0.1:27017/zenvora
+      - MYSQL_HOST=127.0.0.1
+      - MYSQL_PORT=3306
+      - MYSQL_DATABASE=zenvora
+      - MYSQL_USER=zenvora
+      - MYSQL_PASSWORD=zenvora123
+      - MYSQL_URL=mysql://zenvora:zenvora123@127.0.0.1:3306/zenvora
+    volumes:
+      - zenvora_mongo_data:/data/db
+      - zenvora_mysql_data:/var/lib/mysql
+      - ./public/downloads:/app/public/downloads
+      - ./.env:/app/.env
+
+volumes:
+  zenvora_mongo_data:
+  zenvora_mysql_data:

@@ -22,6 +22,28 @@ type InstallLogEntry = {
   sessionId?: string;
 };
 
+async function copyText(text: string): Promise<void> {
+  if (typeof navigator !== "undefined" && navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall back to execCommand below when Clipboard API is blocked.
+    }
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  textarea.style.left = "-9999px";
+  document.body.appendChild(textarea);
+  textarea.select();
+  const ok = document.execCommand("copy");
+  document.body.removeChild(textarea);
+  if (!ok) throw new Error("Copy failed");
+}
+
 export default function DashboardPage() {
   const { devices: gatewayDevices, devicesLoading, refreshDevices, dispatch, ensureConnected, subscribe } = useGateway();
   const router = useRouter();
@@ -306,7 +328,7 @@ export default function DashboardPage() {
           at: new Date().toISOString(),
         },
       ]);
-      await navigator.clipboard.writeText(installCommand);
+      await copyText(installCommand);
       setCopiedCmd(true);
       alertMsg(Z.COMMAND_COPIED);
       setTimeout(() => setCopiedCmd(false), 2000);
@@ -412,33 +434,39 @@ export default function DashboardPage() {
                       </button>
                       <button
                         className="w-full text-left px-3 py-2 hover:bg-accent/10 flex items-center justify-between"
-                        onClick={() => {
+                        onClick={async () => {
                           setOpenPlatformMenu(false);
-                          setOpenWindowsMenu(true);
-                        }}
-                      >
-                        <span>Windows</span>
-                        <span className="text-xs text-muted-foreground">CLI / GUI</span>
-                      </button>
-                      <button
-                        className="w-full text-left px-3 py-2 hover:bg-accent/10 flex items-center justify-between"
-                        onClick={() => {
-                          setOpenPlatformMenu(false);
-                          setOpenMacMenu(true);
+                          setActiveCliPlatform("mac");
+                          setCliPanelMode("command");
+                          setWindowsCliInlineOpen(true);
+                          const session = await loadSession();
+                          const token = session?.token || pairingToken;
+                          const userId = session?.userId || pairingUserId;
+                          if (token && userId) {
+                            await refreshBootstrapCommand(token, userId, "mac");
+                          }
                         }}
                       >
                         <span>macOS</span>
-                        <span className="text-xs text-muted-foreground">CLI / GUI</span>
+                        <span className="text-xs text-muted-foreground">CLI</span>
                       </button>
                       <button
                         className="w-full text-left px-3 py-2 hover:bg-accent/10 flex items-center justify-between"
-                        onClick={() => {
+                        onClick={async () => {
                           setOpenPlatformMenu(false);
-                          setOpenLinuxMenu(true);
+                          setActiveCliPlatform("linux");
+                          setCliPanelMode("command");
+                          setWindowsCliInlineOpen(true);
+                          const session = await loadSession();
+                          const token = session?.token || pairingToken;
+                          const userId = session?.userId || pairingUserId;
+                          if (token && userId) {
+                            await refreshBootstrapCommand(token, userId, "linux");
+                          }
                         }}
                       >
                         <span>Linux</span>
-                        <span className="text-xs text-muted-foreground">CLI / GUI</span>
+                        <span className="text-xs text-muted-foreground">CLI</span>
                       </button>
                       <div className="border-t border-border" />
                       <div className="px-3 py-1 text-xs text-muted-foreground">Mobile</div>
@@ -659,7 +687,7 @@ export default function DashboardPage() {
                             disabled={bootstrapLoading || (!bootstrapCode && !installCommand)}
                             onClick={async () => {
                               try {
-                                await navigator.clipboard.writeText(installCommand);
+                                await copyText(installCommand);
                                 setCopiedCmd(true);
                                 setTimeout(() => setCopiedCmd(false), 2000);
                                 setCliPanelMode("logs");
@@ -1114,7 +1142,7 @@ export default function DashboardPage() {
                   <Button
                     variant="outline"
                     onClick={() => {
-                      if (pairingToken) void navigator.clipboard.writeText(pairingToken);
+                      if (pairingToken) void copyText(pairingToken);
                     }}
                   >
                     Copy Pair Token
@@ -1122,7 +1150,7 @@ export default function DashboardPage() {
                   <Button
                     variant="outline"
                     onClick={() => {
-                      if (pairingUserId) void navigator.clipboard.writeText(pairingUserId);
+                      if (pairingUserId) void copyText(pairingUserId);
                     }}
                   >
                     Copy User ID
@@ -1248,7 +1276,7 @@ export default function DashboardPage() {
                                 size="sm"
                                 className="h-7 px-2"
                                 onClick={async () => {
-                                  await navigator.clipboard.writeText(pairingToken);
+                                  await copyText(pairingToken);
                                   alertMsg("Token copied");
                                 }}
                               >
@@ -1267,7 +1295,7 @@ export default function DashboardPage() {
                                 size="sm"
                                 className="h-7 px-2"
                                 onClick={async () => {
-                                  await navigator.clipboard.writeText(pairingUserId);
+                                  await copyText(pairingUserId);
                                   alertMsg("User ID copied");
                                 }}
                               >

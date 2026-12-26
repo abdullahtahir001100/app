@@ -147,8 +147,11 @@ export default function PhonePage() {
     if (!selectedDevice) return;
     if (activeTab === "lock") {
       setLoading(true);
+      setLockStatus(null);
+      setLastLockMsg("");
       dispatch("FETCH_LOCK_STATUS", {}, selectedDevice);
-      return;
+      const timer = setTimeout(() => setLoading(false), 4000);
+      return () => clearTimeout(timer);
     }
     let cancelled = false;
     setLoading(true);
@@ -444,85 +447,149 @@ export default function PhonePage() {
                 ))
               ))}
 
-            {activeTab === "lock" && (
-              <div className="space-y-4 max-w-xl">
-                <Card className="p-5 space-y-3">
-                  <div className="flex items-center gap-2">
-                    <KeyRound className="w-5 h-5" />
-                    <h2 className="font-semibold">View lock status</h2>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Android never allows reading the current PIN/password/pattern. Status + change only (Full APK +
-                    Device Admin on phone).
-                  </p>
-                  <div className="grid grid-cols-2 gap-2 text-sm">
-                    <div className="rounded-lg border border-border p-3">
-                      <p className="text-xs text-muted-foreground">Device Admin</p>
-                      <p className="font-medium">{lockStatus?.adminActive ? "ON" : "OFF"}</p>
-                    </div>
-                    <div className="rounded-lg border border-border p-3">
-                      <p className="text-xs text-muted-foreground">Lock set</p>
-                      <p className="font-medium">{lockStatus?.deviceSecure ? "Yes" : "No / unknown"}</p>
-                    </div>
-                    <div className="rounded-lg border border-border p-3 col-span-2">
-                      <p className="text-xs text-muted-foreground">Quality</p>
-                      <p className="font-medium">{lockStatus?.passwordQualityLabel || "—"}</p>
-                    </div>
-                  </div>
-                  {lastLockMsg ? <p className="text-xs text-muted-foreground">{lastLockMsg}</p> : null}
-                  {lockStatus?.fullChannel === false ? (
-                    <p className="text-sm text-amber-600">Lite APK detected — install Full APK for lock control.</p>
-                  ) : null}
-                  <Button variant="outline" size="sm" onClick={refreshLive} disabled={!selectedDevice || loading}>
-                    Refresh status
-                  </Button>
-                </Card>
+            {activeTab === "lock" && (() => {
+              const devObj = devices.find((d) => d.deviceId === selectedDevice);
+              const plat = String(devObj?.platform || "").toLowerCase();
+              const isAndroid = plat === "android";
+              const canChangeLock =
+                isAndroid &&
+                lockStatus?.fullChannel !== false &&
+                lockStatus?.canSetCredential !== false &&
+                lockStatus?.adminActive !== false;
 
-                <Card className="p-5 space-y-3">
-                  <h2 className="font-semibold">Change PIN / password / pattern</h2>
-                  <div className="flex flex-wrap gap-2">
-                    {(["pin", "password", "pattern"] as LockKind[]).map((k) => (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => setLockKind(k)}
-                        className={`px-3 py-1.5 rounded-md text-sm border ${
-                          lockKind === k
-                            ? "border-foreground bg-foreground text-background"
-                            : "border-border text-muted-foreground"
-                        }`}
+              return (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  <Card className="p-6 border border-border bg-card rounded-xl space-y-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-2 rounded-lg bg-primary/10 text-primary">
+                          <KeyRound className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <h2 className="font-semibold text-base">Lock &amp; Credential Status</h2>
+                          <p className="text-xs text-muted-foreground font-mono">
+                            {devObj?.hostname || selectedDevice} ({plat || "unknown"})
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={refreshLive}
+                        disabled={!selectedDevice || loading}
                       >
-                        {k === "pin" ? "PIN" : k === "password" ? "Password" : "Pattern"}
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    type={lockKind === "password" ? "password" : "text"}
-                    value={lockValue}
-                    onChange={(e) => setLockValue(e.target.value)}
-                    placeholder={
-                      lockKind === "pin"
-                        ? "New PIN (4+ digits)"
-                        : lockKind === "password"
-                          ? "New password (4+ chars)"
-                          : "Pattern path e.g. 12369 (dots 1–9)"
-                    }
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono"
-                  />
-                  <div className="flex flex-wrap gap-2">
-                    <Button onClick={applyLock} disabled={!selectedDevice || lockBusy}>
-                      Set / change lock
-                    </Button>
-                    <Button variant="outline" onClick={lockNow} disabled={!selectedDevice || lockBusy}>
-                      Lock device now
-                    </Button>
-                    <Button variant="ghost" onClick={clearLock} disabled={!selectedDevice || lockBusy}>
-                      Clear lock
-                    </Button>
-                  </div>
-                </Card>
-              </div>
-            )}
+                        <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
+                        {loading ? "Checking…" : "Refresh"}
+                      </Button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 text-sm">
+                      <div className="rounded-lg border border-border bg-muted/20 p-3">
+                        <p className="text-[11px] font-mono uppercase text-muted-foreground">Lock Change Supported</p>
+                        <p className={`font-semibold mt-0.5 ${canChangeLock ? "text-emerald-400" : "text-amber-400"}`}>
+                          {canChangeLock ? "Yes (Supported)" : "Not Supported"}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-border bg-muted/20 p-3">
+                        <p className="text-[11px] font-mono uppercase text-muted-foreground">Device Admin</p>
+                        <p className="font-semibold mt-0.5">
+                          {isAndroid ? (lockStatus?.adminActive ? "ON" : "OFF") : "N/A (Desktop)"}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-border bg-muted/20 p-3">
+                        <p className="text-[11px] font-mono uppercase text-muted-foreground">Lock Set</p>
+                        <p className="font-semibold mt-0.5">
+                          {isAndroid ? (lockStatus?.deviceSecure ? "Yes" : "No / unknown") : "OS Managed"}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-border bg-muted/20 p-3">
+                        <p className="text-[11px] font-mono uppercase text-muted-foreground">Quality</p>
+                        <p className="font-semibold mt-0.5">{lockStatus?.passwordQualityLabel || "—"}</p>
+                      </div>
+                    </div>
+
+                    {!isAndroid && (
+                      <div className="p-3 rounded-lg border border-amber-500/20 bg-amber-500/10 text-xs text-amber-300">
+                        Desktop OS ({plat || "PC"}) does not allow remote PIN/password changes from here. You can still lock the screen immediately.
+                      </div>
+                    )}
+                    {isAndroid && lockStatus?.fullChannel === false && (
+                      <div className="p-3 rounded-lg border border-amber-500/20 bg-amber-500/10 text-xs text-amber-300">
+                        Lite APK detected — install Full APK with Device Admin enabled to change lock credentials.
+                      </div>
+                    )}
+                    {isAndroid && lockStatus && lockStatus.fullChannel !== false && !lockStatus.adminActive && (
+                      <div className="p-3 rounded-lg border border-amber-500/20 bg-amber-500/10 text-xs text-amber-300">
+                        Device Administrator is OFF on this phone — enable it in Zenvora app permissions first.
+                      </div>
+                    )}
+                    {lastLockMsg ? (
+                      <p className="text-xs text-muted-foreground font-mono">{lastLockMsg}</p>
+                    ) : null}
+
+                    <div className="pt-2 border-t border-border flex flex-wrap gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          if (!selectedDevice) return;
+                          setLockBusy(true);
+                          dispatch(isAndroid ? "LOCK_DEVICE_NOW" : "LOCK_SCREEN", {}, selectedDevice);
+                          if (!isAndroid) setTimeout(() => setLockBusy(false), 1500);
+                        }}
+                        disabled={!selectedDevice || lockBusy}
+                      >
+                        <Lock className="w-3.5 h-3.5 mr-1.5" />
+                        Lock Device Now
+                      </Button>
+                    </div>
+                  </Card>
+
+                  {canChangeLock && (
+                    <Card className="p-6 border border-border bg-card rounded-xl space-y-4">
+                      <h2 className="font-semibold text-base">Change PIN / Password / Pattern</h2>
+                      <div className="flex flex-wrap gap-2">
+                        {(["pin", "password", "pattern"] as LockKind[]).map((k) => (
+                          <button
+                            key={k}
+                            type="button"
+                            onClick={() => setLockKind(k)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-mono uppercase border transition-colors ${
+                              lockKind === k
+                                ? "border-primary bg-primary/10 text-primary font-semibold"
+                                : "border-border text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            {k === "pin" ? "PIN" : k === "password" ? "Password" : "Pattern"}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type={lockKind === "password" ? "password" : "text"}
+                        value={lockValue}
+                        onChange={(e) => setLockValue(e.target.value)}
+                        placeholder={
+                          lockKind === "pin"
+                            ? "New PIN (4+ digits)"
+                            : lockKind === "password"
+                              ? "New password (4+ chars)"
+                              : "Pattern path e.g. 12369 (dots 1–9)"
+                        }
+                        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono"
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <Button size="sm" onClick={applyLock} disabled={!selectedDevice || lockBusy}>
+                          Set / Change Lock
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={clearLock} disabled={!selectedDevice || lockBusy}>
+                          Clear Lock
+                        </Button>
+                      </div>
+                    </Card>
+                  )}
+                </div>
+              );
+            })()}
           </div>
           </>
           )}

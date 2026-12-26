@@ -120,6 +120,10 @@ nextApp.prepare().then(() => {
     app.use('/api/integrations', express.json(), integrationsRoutes);
     const aiPilotRoutes = require('./server/routes/aiPilot');
     app.use('/api/ai-pilot', aiPilotRoutes);
+    const mcpTokensRoutes = require('./server/routes/mcpTokens');
+    app.use('/api/mcp', express.json(), mcpTokensRoutes);
+    const mcpHttpRoutes = require('./server/routes/mcpHttp');
+    app.use('/mcp', express.json(), mcpHttpRoutes);
 
     // Short bootstrap — clients must NOT use irm|iex (hangs on many Windows)
     app.get('/r/:code', (req, res) => {

@@ -28,6 +28,7 @@ const PAGE_KEYS = [
     'console',
     'architecture',
     'usage',
+    'mcp',
 
     // Activity Logs Suite & Granular Tabs
     'logs',

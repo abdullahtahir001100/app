@@ -1,0 +1,6 @@
+node_modules
+.next
+zenvora_agent/target
+.git
+*.log
+.DS_Store

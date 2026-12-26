@@ -19,14 +19,19 @@ const uploadLimiter = createApiLimiter(15 * 60 * 1000, 50);
 
 function parseAllowedOrigins() {
     const configured = process.env.CORS_ORIGINS || process.env.CORS_ORIGIN || '';
-    if (!configured || configured === '*') {
-        return [
+    if (configured === '*') {
+        return ['*'];
+    }
+    if (!configured) {
+        const defaults = [
             'https://www.zenvora.abdullahtahir.me',
             'http://127.0.0.1:3000',
-            'https://www.zenvora.abdullahtahir.me',
-            'https://www.zenvora.abdullahtahir.me',
+            'http://localhost:3000',
             'https://app.javehandmade.store',
         ];
+        if (process.env.TUNNEL_URL) defaults.push(process.env.TUNNEL_URL.trim());
+        if (process.env.NEXT_PUBLIC_APP_URL) defaults.push(process.env.NEXT_PUBLIC_APP_URL.trim());
+        return defaults;
     }
 
     return String(configured)
@@ -39,11 +44,35 @@ function getAllowedOrigins() {
     return parseAllowedOrigins();
 }
 
+function isTunnelOrLocalOrigin(parsedUrl) {
+    const host = parsedUrl.hostname.toLowerCase();
+    if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host.endsWith('.trycloudflare.com') ||
+        host.endsWith('.cfargotunnel.com')
+    ) {
+        return true;
+    }
+    // Allow private LAN IPv4 ranges (10.x.x.x, 192.168.x.x, 172.16-31.x.x)
+    if (
+        /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
+        /^192\.168\.\d{1,3}\.\d{1,3}$/.test(host) ||
+        /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(host)
+    ) {
+        return true;
+    }
+    return false;
+}
+
 function isOriginAllowed(origin) {
     if (!origin) return true;
 
     try {
-        const normalizedOrigin = new URL(origin).origin;
+        const parsed = new URL(origin);
+        const normalizedOrigin = parsed.origin;
+        if (isTunnelOrLocalOrigin(parsed)) return true;
+
         return getAllowedOrigins().some((allowedOrigin) => {
             if (allowedOrigin === '*') return true;
             try {
@@ -66,6 +95,15 @@ function validateSameSiteOrigin(req, res, next) {
     if (!origin) {
         return next();
     }
+
+    // Allow requests whose Origin/Referer matches the incoming Host header (e.g. Cloudflare Tunnel)
+    try {
+        const reqHost = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim().toLowerCase();
+        const originHost = new URL(origin).host.toLowerCase();
+        if (reqHost && originHost === reqHost) {
+            return next();
+        }
+    } catch {}
 
     if (!isOriginAllowed(origin)) {
         return res.status(403).json({ success: false, message: 'Origin not allowed.' });

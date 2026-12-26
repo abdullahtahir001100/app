@@ -77,14 +77,9 @@ function getBaseUrl(req) {
     return `${proto}://${host}`;
 }
 
-function uploadBufferToCloudinary(buffer, options) {
-    return new Promise((resolve, reject) => {
-        const stream = cloudinary.uploader.upload_stream(options, (error, result) => {
-            if (error) return reject(error);
-            resolve(result);
-        });
-        stream.end(buffer);
-    });
+function uploadBufferToCloudinary(buffer, options, { userId = null, deviceId = '' } = {}) {
+    const syncManager = require('./syncManager');
+    return syncManager.uploadMediaDual({ userId, deviceId, buffer, options });
 }
 
 function detectResourceType(mimeType, fileName) {
@@ -264,7 +259,7 @@ async function uploadDeviceMedia(req, filePayload) {
         resource_type: type,
         public_id: `${type}_${Date.now()}`,
         overwrite: false
-    });
+    }, { userId, deviceId });
 
     const tags = [pageType, type === 'video' ? 'recording' : 'screenshot'];
 
@@ -452,7 +447,7 @@ async function uploadVirtualFile(req, filePayload) {
         resource_type: resourceType,
         public_id: `${resourceType}_${Date.now()}`,
         overwrite: false
-    });
+    }, { userId, deviceId });
 
     const fileData = {
         deviceId,

@@ -1,0 +1,975 @@
+const path = require('path');
+const fs = require('fs');
+const mongoose = require('mongoose');
+const { z } = require('zod');
+const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
+
+const Device = require('../models/Device');
+const User = require('../models/User');
+const Permission = require('../models/Permission');
+const ActivityLog = require('../models/ActivityLog');
+const BrowserHistory = require('../models/BrowserHistory');
+const AppHistory = require('../models/AppHistory');
+const Notification = require('../models/Notification');
+const CallLog = require('../models/CallLog');
+const SmsMessage = require('../models/SmsMessage');
+const BlockedIp = require('../models/BlockedIp');
+const UserAuditLog = require('../models/UserAuditLog');
+const liveLogBus = require('./liveLogBus');
+const { userHasPage } = require('../middleware/auth');
+const { planAndExecuteAutonomousTask } = require('./aiPilotService');
+const {
+    assertMcpScope,
+    assertMcpPage,
+    assertAdmin,
+    assertDeviceOwnership,
+    recordMcpAudit,
+} = require('./mcpAuthService');
+const {
+    isDeviceOnline,
+    dispatchAndWait,
+    captureScreenshotOnDevice,
+    captureCameraOnDevice,
+    runShellCommandOnDevice,
+} = require('./mcpGatewayBridge');
+const { recordDeviceMedia } = require('./mcpMediaRecorder');
+const mcpAutomation = require('./mcpAutomationService');
+
+const WORKSPACE_ROOT = path.resolve(__dirname, '../..');
+
+function okJson(data) {
+    return {
+        content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+    };
+}
+
+function errText(err) {
+    return {
+        isError: true,
+        content: [{ type: 'text', text: `Error (${err?.status || 500}): ${err?.message || String(err)}` }],
+    };
+}
+
+async function getScopedDeviceIds(ctx, requestedDeviceId) {
+    if (requestedDeviceId) {
+        await assertDeviceOwnership(ctx, requestedDeviceId);
+        return [String(requestedDeviceId).trim()];
+    }
+    if (ctx.isAdmin || userHasPage(ctx.pages, 'devices.any')) {
+        return null; // unrestricted
+    }
+    const owned = await Device.find({ userId: ctx.userId }).select('deviceId').lean();
+    return owned.map((d) => d.deviceId);
+}
+
+async function withTool(ctx, toolName, deviceId, argsSummary, fn) {
+    const started = Date.now();
+    try {
+        const result = await fn();
+        const durationMs = Date.now() - started;
+        const replyText = result?.content?.[0]?.text ?? result;
+        let parsedReply = replyText;
+        if (typeof replyText === 'string') {
+            try { parsedReply = JSON.parse(replyText); } catch {}
+        }
+        void recordMcpAudit(ctx, toolName, deviceId, argsSummary, true, null, parsedReply, durationMs);
+        return result;
+    } catch (err) {
+        const durationMs = Date.now() - started;
+        const errRes = errText(err);
+        void recordMcpAudit(
+            ctx,
+            toolName,
+            deviceId,
+            argsSummary,
+            false,
+            err?.message || String(err),
+            errRes?.content?.[0]?.text || err?.message,
+            durationMs
+        );
+        return errRes;
+    }
+}
+
+function assertDestructiveAllowed(ctx, confirm, actionName) {
+    if (!ctx.allowDestructive) {
+        throw Object.assign(
+            new Error(`Token does not allow destructive actions (allowDestructive=false) for '${actionName}'.`),
+            { status: 403 }
+        );
+    }
+    if (confirm !== true) {
+        throw Object.assign(
+            new Error(`Destructive action '${actionName}' requires confirm=true.`),
+            { status: 400 }
+        );
+    }
+}
+
+function createZenvoraMcpServer(authCtx) {
+    const server = new McpServer({
+        name: 'zenvora-mcp',
+        version: '1.0.0',
+    });
+
+    // ------------------------------------------------------------------
+    // 1. Identity & Permissions
+    // ------------------------------------------------------------------
+    server.tool(
+        'who_am_i',
+        'Inspect the authenticated Zenvora user, role (admin/user), live page permissions, and MCP token scopes.',
+        {},
+        async () =>
+            withTool(authCtx, 'who_am_i', null, {}, async () =>
+                okJson({
+                    userId: authCtx.userId,
+                    email: authCtx.email,
+                    name: authCtx.name,
+                    role: authCtx.role,
+                    isAdmin: authCtx.isAdmin,
+                    pages: authCtx.pages,
+                    scopes: authCtx.scopes,
+                    allowDestructive: authCtx.allowDestructive,
+                    tokenLabel: authCtx.tokenLabel,
+                })
+            )
+    );
+
+    // ------------------------------------------------------------------
+    // 2. Fleet & Devices
+    // ------------------------------------------------------------------
+    server.tool(
+        'list_devices',
+        'List Zenvora devices accessible to the current user (admin sees all devices; standard users see only their own paired devices) with live online status.',
+        {
+            status: z.enum(['all', 'online', 'offline']).optional().describe('Filter by live gateway status'),
+        },
+        async ({ status }) =>
+            withTool(authCtx, 'list_devices', null, { status }, async () => {
+                assertMcpPage(authCtx, 'devices', 'read:devices');
+                const query =
+                    authCtx.isAdmin || userHasPage(authCtx.pages, 'devices.any')
+                        ? {}
+                        : { userId: authCtx.userId };
+                const docs = await Device.find(query).sort({ updatedAt: -1 }).lean();
+                const mapped = docs.map((d) => ({
+                    deviceId: d.deviceId,
+                    hostname: d.hostname,
+                    platform: d.platform,
+                    os: d.os,
+                    agentVersion: d.agentVersion || '1.1',
+                    online: isDeviceOnline(d.deviceId),
+                    ip: d.ip || d.publicIp,
+                    lanIp: d.lanIp,
+                    city: d.city,
+                    country: d.country,
+                    isp: d.isp,
+                    timezone: d.timezone,
+                    userId: d.userId ? String(d.userId) : null,
+                    lastSeen: d.lastSeen || d.updatedAt,
+                }));
+                const filtered =
+                    status === 'online'
+                        ? mapped.filter((d) => d.online)
+                        : status === 'offline'
+                          ? mapped.filter((d) => !d.online)
+                          : mapped;
+                return okJson({ count: filtered.length, devices: filtered });
+            })
+    );
+
+    server.tool(
+        'get_device_details',
+        'Get complete telemetry, hardware specs, network info, and live status for a specific device.',
+        {
+            deviceId: z.string().min(1),
+        },
+        async ({ deviceId }) =>
+            withTool(authCtx, 'get_device_details', deviceId, { deviceId }, async () => {
+                assertMcpPage(authCtx, 'devices', 'read:devices');
+                const device = await assertDeviceOwnership(authCtx, deviceId);
+                return okJson({
+                    ...device,
+                    online: isDeviceOnline(deviceId),
+                });
+            })
+    );
+
+    server.tool(
+        'lock_device',
+        'Lock the screen on a target Windows, macOS, Linux, or Android Full device immediately.',
+        {
+            deviceId: z.string().min(1),
+            confirm: z.boolean().describe('Must be true to lock the device screen'),
+        },
+        async ({ deviceId, confirm }) =>
+            withTool(authCtx, 'lock_device', deviceId, { confirm }, async () => {
+                assertMcpPage(authCtx, 'screen', 'control:device');
+                assertDestructiveAllowed(authCtx, confirm, 'lock_device');
+                await assertDeviceOwnership(authCtx, deviceId);
+                const ack = await dispatchAndWait(deviceId, 'LOCK_SCREEN', {}, null, 10000);
+                return okJson({ deviceId, ack });
+            })
+    );
+
+    server.tool(
+        'control_agent_lifecycle',
+        'Restart, remote-update, or completely uninstall/wipe the Zenvora agent + watchdog from a target system.',
+        {
+            deviceId: z.string().min(1),
+            action: z.enum(['RESTART_AGENT', 'UPDATE_AGENT', 'UNINSTALL_AGENT']),
+            downloadUrl: z.string().optional().describe('Full download URL when action=UPDATE_AGENT'),
+            confirm: z.boolean().optional().describe('Required true for UPDATE_AGENT and UNINSTALL_AGENT'),
+        },
+        async ({ deviceId, action, downloadUrl, confirm }) =>
+            withTool(authCtx, 'control_agent_lifecycle', deviceId, { deviceId, action, downloadUrl, confirm }, async () => {
+                assertMcpPage(authCtx, 'devices', 'control:device');
+                await assertDeviceOwnership(authCtx, deviceId);
+                if (action === 'UPDATE_AGENT' || action === 'UNINSTALL_AGENT') {
+                    assertDestructiveAllowed(authCtx, confirm, action);
+                }
+                const payload =
+                    action === 'UPDATE_AGENT'
+                        ? { download_url: downloadUrl || '', downloadUrl: downloadUrl || '' }
+                        : { uninstall: true, wipeWatchdog: true };
+                const ack = await dispatchAndWait(deviceId, action, payload, null, 12000);
+                return okJson({ deviceId, action, ack });
+            })
+    );
+
+    // ------------------------------------------------------------------
+    // 3. Remote Shell & Generic Agent Commands
+    // ------------------------------------------------------------------
+    server.tool(
+        'run_shell_command',
+        'Execute a shell command on an online target device via PTY and return its exact output and exitCode. Prefer this FIRST for opening apps/browsers/URLs/tabs (e.g. open / osascript), running scripts, managing files, or checking processes (no LLM API key needed).',
+        {
+            deviceId: z.string().min(1),
+            command: z.string().min(1),
+            timeoutMs: z.number().int().min(1000).max(30000).optional(),
+            confirm: z.boolean().describe('Must be true to execute a shell command'),
+        },
+        async ({ deviceId, command, timeoutMs = 10000, confirm }) =>
+            withTool(authCtx, 'run_shell_command', deviceId, { deviceId, command, timeoutMs, confirm }, async () => {
+                assertMcpPage(authCtx, 'shell', 'exec:shell');
+                assertDestructiveAllowed(authCtx, confirm, 'run_shell_command');
+                await assertDeviceOwnership(authCtx, deviceId);
+                const result = await runShellCommandOnDevice(deviceId, command, timeoutMs);
+                return okJson(result);
+            })
+    );
+
+    server.tool(
+        'send_agent_command',
+        'Dispatch any Zenvora agent action (e.g. SET_VOLUME, SET_BRIGHTNESS, HEAL_DEEP_DIAGNOSE, OPENCLAW_INSPECT_UI) to an online device.',
+        {
+            deviceId: z.string().min(1),
+            action: z.string().min(1),
+            payload: z.record(z.any()).optional(),
+            waitForAck: z.boolean().optional(),
+        },
+        async ({ deviceId, action, payload = {}, waitForAck = true }) =>
+            withTool(authCtx, 'send_agent_command', deviceId, { deviceId, action, payload, waitForAck }, async () => {
+                assertMcpPage(authCtx, 'devices', 'control:device');
+                await assertDeviceOwnership(authCtx, deviceId);
+                const upper = String(action || '').trim().toUpperCase();
+                if (upper === 'CAMERA_CAPTURE' || upper === 'CAPTURE_SNAPSHOT' || upper === 'TAKE_PHOTO') {
+                    const shot = await captureCameraOnDevice(deviceId, 15000);
+                    return {
+                        content: [
+                            { type: 'image', data: shot.base64, mimeType: shot.mimeType },
+                            { type: 'text', text: JSON.stringify({ deviceId: shot.deviceId, mimeType: shot.mimeType, bytes: shot.bytes }) },
+                        ],
+                    };
+                }
+                if (upper === 'SCREENSHOT' || upper === 'CAPTURE_SCREENSHOT' || upper === 'TAKE_SCREENSHOT') {
+                    const shot = await captureScreenshotOnDevice(deviceId, 12000);
+                    return {
+                        content: [
+                            { type: 'image', data: shot.base64, mimeType: shot.mimeType },
+                            { type: 'text', text: JSON.stringify({ deviceId: shot.deviceId, mimeType: shot.mimeType, bytes: shot.bytes }) },
+                        ],
+                    };
+                }
+                if (!waitForAck) {
+                    const { getConnectionRegistry } = require('../sockets/registry');
+                    const { dispatchAgentCommand } = require('../sockets/dispatchAgent');
+                    const res = dispatchAgentCommand(deviceId, action, payload, getConnectionRegistry());
+                    return okJson(res);
+                }
+                const ack = await dispatchAndWait(deviceId, action, payload, null, 12000);
+                return okJson({ deviceId, action, ack });
+            })
+    );
+
+    // ------------------------------------------------------------------
+    // 4. Direct Screen Capture (No LLM key required) & AI Auto-Pilot
+    // ------------------------------------------------------------------
+    server.tool(
+        'take_screenshot',
+        'Capture a live JPEG screenshot directly from the target device screen (works immediately without any AI/LLM API key).',
+        {
+            deviceId: z.string().min(1),
+            timeoutMs: z.number().int().min(2000).max(25000).optional(),
+        },
+        async ({ deviceId, timeoutMs = 12000 }) =>
+            withTool(authCtx, 'take_screenshot', deviceId, { deviceId, timeoutMs }, async () => {
+                assertMcpPage(authCtx, 'screen', 'read:devices');
+                await assertDeviceOwnership(authCtx, deviceId);
+                const shot = await captureScreenshotOnDevice(deviceId, timeoutMs);
+                return {
+                    content: [
+                        {
+                            type: 'image',
+                            data: shot.base64,
+                            mimeType: shot.mimeType,
+                        },
+                        {
+                            type: 'text',
+                            text: JSON.stringify({
+                                deviceId: shot.deviceId,
+                                mimeType: shot.mimeType,
+                                bytes: shot.bytes,
+                            }),
+                        },
+                    ],
+                };
+            })
+    );
+
+    server.tool(
+        'capture_camera',
+        'Capture a live JPEG photo directly from the target device camera (works immediately without any AI/LLM API key).',
+        {
+            deviceId: z.string().min(1),
+            timeoutMs: z.number().int().min(2000).max(25000).optional(),
+        },
+        async ({ deviceId, timeoutMs = 15000 }) =>
+            withTool(authCtx, 'capture_camera', deviceId, { deviceId, timeoutMs }, async () => {
+                assertMcpPage(authCtx, 'camera', 'read:devices');
+                await assertDeviceOwnership(authCtx, deviceId);
+                const shot = await captureCameraOnDevice(deviceId, timeoutMs);
+                return {
+                    content: [
+                        {
+                            type: 'image',
+                            data: shot.base64,
+                            mimeType: shot.mimeType,
+                        },
+                        {
+                            type: 'text',
+                            text: JSON.stringify({
+                                deviceId: shot.deviceId,
+                                mimeType: shot.mimeType,
+                                bytes: shot.bytes,
+                            }),
+                        },
+                    ],
+                };
+            })
+    );
+
+    server.tool(
+        'record_screen',
+        'Record live screen video from a target device for N seconds, save temporarily on server (auto-deleted on download or 10m TTL), and return downloadUrl.',
+        {
+            deviceId: z.string().min(1),
+            durationSeconds: z.number().int().min(2).max(60).optional(),
+            fps: z.number().int().min(1).max(15).optional(),
+            quality: z.enum(['low', 'medium', 'high']).optional(),
+        },
+        async ({ deviceId, durationSeconds = 10, fps = 6, quality = 'medium' }) =>
+            withTool(authCtx, 'record_screen', deviceId, { durationSeconds, fps, quality }, async () => {
+                assertMcpPage(authCtx, 'screen', 'read:devices');
+                await assertDeviceOwnership(authCtx, deviceId);
+                const rec = await recordDeviceMedia({
+                    deviceId,
+                    userId: authCtx.userId,
+                    channel: 'screen',
+                    durationSeconds,
+                    fps,
+                    quality,
+                });
+                return okJson(rec);
+            })
+    );
+
+    server.tool(
+        'record_camera',
+        'Record live camera video from a target device for N seconds, save temporarily on server (auto-deleted on download or 10m TTL), and return downloadUrl.',
+        {
+            deviceId: z.string().min(1),
+            durationSeconds: z.number().int().min(2).max(60).optional(),
+            fps: z.number().int().min(1).max(15).optional(),
+        },
+        async ({ deviceId, durationSeconds = 10, fps = 6 }) =>
+            withTool(authCtx, 'record_camera', deviceId, { durationSeconds, fps }, async () => {
+                assertMcpPage(authCtx, 'camera', 'read:devices');
+                await assertDeviceOwnership(authCtx, deviceId);
+                const rec = await recordDeviceMedia({
+                    deviceId,
+                    userId: authCtx.userId,
+                    channel: 'camera',
+                    durationSeconds,
+                    fps,
+                });
+                return okJson(rec);
+            })
+    );
+
+    server.tool(
+        'create_automation_rule',
+        'Create a live MCP automation rule: e.g. record screen when user visits a site/search (url_match), opens an app (app_open), or capture camera photos/screenshots every N minutes (interval).',
+        {
+            name: z.string().min(1),
+            deviceId: z.string().min(1).describe('Target deviceId or * for all owned devices (interval requires specific deviceId)'),
+            triggerType: z.enum(['url_match', 'app_open', 'interval']),
+            pattern: z.string().optional().describe('Keyword or regex for url_match / app_open (e.g. youtube, google, whatsapp)'),
+            actions: z.array(z.enum(['take_screenshot', 'capture_camera', 'record_screen', 'record_camera'])).min(1),
+            durationSeconds: z.number().int().min(3).max(60).optional(),
+            intervalMinutes: z.number().int().min(1).max(1440).optional(),
+            activeDays: z.array(z.string()).optional().describe('Optional days filter e.g. ["mon","fri"]'),
+        },
+        async ({ name, deviceId, triggerType, pattern = '', actions, durationSeconds = 10, intervalMinutes = 5, activeDays = [] }) =>
+            withTool(authCtx, 'create_automation_rule', deviceId === '*' ? null : deviceId, { name, triggerType, pattern, actions }, async () => {
+                if (deviceId !== '*') await assertDeviceOwnership(authCtx, deviceId);
+                const rule = mcpAutomation.createRule(authCtx.userId, {
+                    name,
+                    deviceId,
+                    triggerType,
+                    pattern,
+                    actions,
+                    durationSeconds,
+                    intervalMinutes,
+                    activeDays,
+                });
+                return okJson(rule);
+            })
+    );
+
+    server.tool(
+        'list_automation_rules',
+        'List all active MCP automation rules and their trigger counts.',
+        {},
+        async () =>
+            withTool(authCtx, 'list_automation_rules', null, {}, async () => {
+                return okJson({ rules: mcpAutomation.listRules(authCtx.userId) });
+            })
+    );
+
+    server.tool(
+        'get_automation_captures',
+        'Fetch screenshots, camera photos, and recording downloadUrls captured by MCP automation rules.',
+        {
+            ruleId: z.string().optional(),
+            consume: z.boolean().optional().describe('Clear returned captures from buffer after reading'),
+            includeImages: z.boolean().optional().describe('Include inline base64 images'),
+        },
+        async ({ ruleId, consume = false, includeImages = false }) =>
+            withTool(authCtx, 'get_automation_captures', null, { ruleId, consume, includeImages }, async () => {
+                const items = mcpAutomation.getCaptures(authCtx.userId, { ruleId, consume, includeImages });
+                return okJson({ count: items.length, captures: items });
+            })
+    );
+
+    server.tool(
+        'delete_automation_rule',
+        'Stop and delete an MCP automation rule.',
+        {
+            ruleId: z.string().min(1),
+        },
+        async ({ ruleId }) =>
+            withTool(authCtx, 'delete_automation_rule', null, { ruleId }, async () => {
+                const deleted = mcpAutomation.deleteRule(authCtx.userId, ruleId);
+                return okJson({ ruleId, deleted });
+            })
+    );
+
+    server.tool(
+        'ai_pilot_execute',
+        'Visual GUI autonomous agent (requires Gemini/OpenAI API key configured in Zenvora Settings). Only use when visual UI clicking/typing is needed; prefer run_shell_command for opening browsers/apps/URLs/tabs or running OS commands.',
+        {
+            deviceId: z.string().min(1),
+            prompt: z.string().min(1).describe('Natural language instruction for the autonomous agent'),
+            engine: z.enum(['hybrid', 'vision']).optional(),
+            confirm: z.boolean().describe('Must be true to execute autonomous actions on the device'),
+        },
+        async ({ deviceId, prompt, engine = 'hybrid', confirm }) =>
+            withTool(authCtx, 'ai_pilot_execute', deviceId, { prompt, engine }, async () => {
+                assertMcpPage(authCtx, 'cockpit', 'ai:pilot');
+                assertDestructiveAllowed(authCtx, confirm, 'ai_pilot_execute');
+                await assertDeviceOwnership(authCtx, deviceId);
+                const plan = await planAndExecuteAutonomousTask({
+                    userId: authCtx.userId,
+                    prompt,
+                    deviceId,
+                    preferredEngine: engine,
+                });
+                let dispatched = false;
+                if (plan.openClawSteps?.length || plan.script) {
+                    const { getConnectionRegistry } = require('../sockets/registry');
+                    const { dispatchAgentCommand } = require('../sockets/dispatchAgent');
+                    const res = dispatchAgentCommand(
+                        deviceId,
+                        'OPENCLAW_EXECUTE',
+                        {
+                            taskId: `mcp-openclaw-${Date.now()}`,
+                            steps: plan.openClawSteps || [],
+                            script: plan.script,
+                        },
+                        getConnectionRegistry()
+                    );
+                    dispatched = Boolean(res.ok);
+                }
+                return okJson({ deviceId, dispatched, plan });
+            })
+    );
+
+    // ------------------------------------------------------------------
+    // 5. File Manager
+    // ------------------------------------------------------------------
+    server.tool(
+        'list_files',
+        'List files and directories at a path on a target device (or home/drives roots if dirPath is empty).',
+        {
+            deviceId: z.string().min(1),
+            dirPath: z.string().optional().describe('Directory path (empty for home/drives root)'),
+        },
+        async ({ deviceId, dirPath = '' }) =>
+            withTool(authCtx, 'list_files', deviceId, { dirPath }, async () => {
+                assertMcpPage(authCtx, 'files', 'read:files');
+                await assertDeviceOwnership(authCtx, deviceId);
+                const cleanPath = String(dirPath || '').trim();
+                const action = cleanPath ? 'FILE_LIST_DIR' : 'FILE_GET_ROOTS';
+                const res = await dispatchAndWait(
+                    deviceId,
+                    action,
+                    cleanPath ? { path: cleanPath } : {},
+                    (pkt) =>
+                        pkt.action === action ||
+                        pkt.type === 'file_result' ||
+                        Boolean(pkt.file_result),
+                    12000
+                );
+                return okJson(res);
+            })
+    );
+
+    server.tool(
+        'read_file',
+        'Read a text/JSON/config file directly from a target device.',
+        {
+            deviceId: z.string().min(1),
+            filePath: z.string().min(1).describe('Absolute or ~-relative path on the target device'),
+        },
+        async ({ deviceId, filePath }) =>
+            withTool(authCtx, 'read_file', deviceId, { filePath }, async () => {
+                assertMcpPage(authCtx, 'files', 'read:files');
+                await assertDeviceOwnership(authCtx, deviceId);
+                const res = await dispatchAndWait(
+                    deviceId,
+                    'FILE_READ_TEXT',
+                    { path: filePath },
+                    (pkt) =>
+                        pkt.action === 'FILE_READ_TEXT' ||
+                        pkt.type === 'file_result' ||
+                        Boolean(pkt.file_result),
+                    12000
+                );
+                return okJson(res);
+            })
+    );
+
+    server.tool(
+        'write_file',
+        'Create or overwrite a text/JSON/config file on a target device.',
+        {
+            deviceId: z.string().min(1),
+            filePath: z.string().min(1),
+            content: z.string(),
+            confirm: z.boolean().describe('Must be true to write a file on the target device'),
+        },
+        async ({ deviceId, filePath, content, confirm }) =>
+            withTool(authCtx, 'write_file', deviceId, { filePath, bytes: content.length }, async () => {
+                assertMcpPage(authCtx, 'files', 'write:files');
+                assertDestructiveAllowed(authCtx, confirm, 'write_file');
+                await assertDeviceOwnership(authCtx, deviceId);
+                const res = await dispatchAndWait(
+                    deviceId,
+                    'FILE_WRITE_TEXT',
+                    { path: filePath, content },
+                    (pkt) =>
+                        pkt.action === 'FILE_WRITE_TEXT' ||
+                        pkt.type === 'file_result' ||
+                        pkt.type === 'sys_ack' ||
+                        pkt.type === 'sys_error',
+                    12000
+                );
+                return okJson(res);
+            })
+    );
+
+    server.tool(
+        'search_files',
+        'Search files by name inside a directory on a target device.',
+        {
+            deviceId: z.string().min(1),
+            dirPath: z.string().optional().describe('Directory to search in (defaults to home)'),
+            query: z.string().min(1),
+        },
+        async ({ deviceId, dirPath = '~', query }) =>
+            withTool(authCtx, 'search_files', deviceId, { dirPath, query }, async () => {
+                assertMcpPage(authCtx, 'files', 'read:files');
+                await assertDeviceOwnership(authCtx, deviceId);
+                const res = await dispatchAndWait(
+                    deviceId,
+                    'FILE_SEARCH',
+                    { path: dirPath, query },
+                    (pkt) =>
+                        pkt.action === 'FILE_SEARCH' ||
+                        pkt.type === 'file_result' ||
+                        Boolean(pkt.file_result),
+                    15000
+                );
+                return okJson(res);
+            })
+    );
+
+    server.tool(
+        'create_directory',
+        'Create a directory on a target device.',
+        {
+            deviceId: z.string().min(1),
+            dirPath: z.string().min(1),
+        },
+        async ({ deviceId, dirPath }) =>
+            withTool(authCtx, 'create_directory', deviceId, { dirPath }, async () => {
+                assertMcpPage(authCtx, 'files', 'write:files');
+                await assertDeviceOwnership(authCtx, deviceId);
+                const res = await dispatchAndWait(
+                    deviceId,
+                    'FILE_MKDIR',
+                    { path: dirPath },
+                    (pkt) =>
+                        pkt.action === 'FILE_MKDIR' ||
+                        pkt.type === 'file_result' ||
+                        pkt.type === 'sys_ack' ||
+                        pkt.type === 'sys_error',
+                    12000
+                );
+                return okJson(res);
+            })
+    );
+
+    server.tool(
+        'delete_file',
+        'Delete a file or folder on a target device.',
+        {
+            deviceId: z.string().min(1),
+            filePath: z.string().min(1),
+            confirm: z.boolean().describe('Must be true to delete a file on the target device'),
+        },
+        async ({ deviceId, filePath, confirm }) =>
+            withTool(authCtx, 'delete_file', deviceId, { filePath }, async () => {
+                assertMcpPage(authCtx, 'files', 'write:files');
+                assertDestructiveAllowed(authCtx, confirm, 'delete_file');
+                await assertDeviceOwnership(authCtx, deviceId);
+                const res = await dispatchAndWait(
+                    deviceId,
+                    'FILE_DELETE',
+                    { path: filePath },
+                    (pkt) => pkt.action === 'FILE_DELETE' || pkt.type === 'sys_ack' || pkt.type === 'sys_error',
+                    12000
+                );
+                return okJson(res);
+            })
+    );
+
+    // ------------------------------------------------------------------
+    // 6. Telemetry, History, Notifications, Phone (Strict Page ACL!)
+    // ------------------------------------------------------------------
+    server.tool(
+        'get_activity_logs',
+        'Read window/application activity logs (requires logs.activity permission).',
+        {
+            deviceId: z.string().optional(),
+            limit: z.number().int().min(1).max(200).optional(),
+        },
+        async ({ deviceId, limit = 50 }) =>
+            withTool(authCtx, 'get_activity_logs', deviceId || null, { limit }, async () => {
+                assertMcpPage(authCtx, 'logs.activity', 'read:logs');
+                const ids = await getScopedDeviceIds(authCtx, deviceId);
+                const query = ids ? { deviceId: { $in: ids } } : {};
+                const rows = await ActivityLog.find(query).sort({ timestamp: -1, createdAt: -1 }).limit(limit).lean();
+                return okJson({ count: rows.length, logs: rows });
+            })
+    );
+
+    server.tool(
+        'get_browser_history',
+        'Read captured browser history (requires logs.browser permission).',
+        {
+            deviceId: z.string().optional(),
+            limit: z.number().int().min(1).max(200).optional(),
+        },
+        async ({ deviceId, limit = 50 }) =>
+            withTool(authCtx, 'get_browser_history', deviceId || null, { limit }, async () => {
+                assertMcpPage(authCtx, 'logs.browser', 'read:logs');
+                const ids = await getScopedDeviceIds(authCtx, deviceId);
+                const query = ids ? { deviceId: { $in: ids } } : {};
+                const rows = await BrowserHistory.find(query).sort({ visitedAt: -1, createdAt: -1 }).limit(limit).lean();
+                return okJson({ count: rows.length, history: rows });
+            })
+    );
+
+    server.tool(
+        'get_app_history',
+        'Read application usage history (requires logs.apps permission).',
+        {
+            deviceId: z.string().optional(),
+            limit: z.number().int().min(1).max(200).optional(),
+        },
+        async ({ deviceId, limit = 50 }) =>
+            withTool(authCtx, 'get_app_history', deviceId || null, { limit }, async () => {
+                assertMcpPage(authCtx, 'logs.apps', 'read:logs');
+                const ids = await getScopedDeviceIds(authCtx, deviceId);
+                const query = ids ? { deviceId: { $in: ids } } : {};
+                const rows = await AppHistory.find(query).sort({ timestamp: -1, createdAt: -1 }).limit(limit).lean();
+                return okJson({ count: rows.length, history: rows });
+            })
+    );
+
+    server.tool(
+        'get_notifications',
+        'Read captured system/phone notifications (requires notifications permission).',
+        {
+            deviceId: z.string().optional(),
+            limit: z.number().int().min(1).max(200).optional(),
+        },
+        async ({ deviceId, limit = 50 }) =>
+            withTool(authCtx, 'get_notifications', deviceId || null, { limit }, async () => {
+                assertMcpPage(authCtx, 'notifications', 'read:logs');
+                const ids = await getScopedDeviceIds(authCtx, deviceId);
+                const query = ids ? { deviceId: { $in: ids } } : {};
+                const rows = await Notification.find(query).sort({ timestamp: -1, createdAt: -1 }).limit(limit).lean();
+                return okJson({ count: rows.length, notifications: rows });
+            })
+    );
+
+    server.tool(
+        'get_phone_calls_sms',
+        'Read Android call logs and SMS messages (requires phone.calls / phone.sms permission).',
+        {
+            deviceId: z.string().optional(),
+            kind: z.enum(['calls', 'sms', 'both']).optional(),
+            limit: z.number().int().min(1).max(200).optional(),
+        },
+        async ({ deviceId, kind = 'both', limit = 50 }) =>
+            withTool(authCtx, 'get_phone_calls_sms', deviceId || null, { kind, limit }, async () => {
+                const ids = await getScopedDeviceIds(authCtx, deviceId);
+                const query = ids ? { deviceId: { $in: ids } } : {};
+                const out = {};
+                if (kind === 'calls' || kind === 'both') {
+                    assertMcpPage(authCtx, 'phone.calls', 'read:logs');
+                    out.calls = await CallLog.find(query).sort({ timestamp: -1, createdAt: -1 }).limit(limit).lean();
+                }
+                if (kind === 'sms' || kind === 'both') {
+                    assertMcpPage(authCtx, 'phone.sms', 'read:logs');
+                    out.sms = await SmsMessage.find(query).sort({ timestamp: -1, createdAt: -1 }).limit(limit).lean();
+                }
+                return okJson(out);
+            })
+    );
+
+    // ------------------------------------------------------------------
+    // 7. Admin-Only A-to-Z Tools (DB, Users, Permissions, Security, Codebase)
+    // ------------------------------------------------------------------
+    server.tool(
+        'admin_db_collections',
+        '[ADMIN ONLY] List all MongoDB collections and document counts in Zenvora database.',
+        {},
+        async () =>
+            withTool(authCtx, 'admin_db_collections', null, {}, async () => {
+                assertAdmin(authCtx);
+                const db = mongoose.connection.db;
+                const cols = await db.listCollections().toArray();
+                const counts = await Promise.all(
+                    cols.map(async (c) => ({
+                        name: c.name,
+                        count: await db.collection(c.name).countDocuments().catch(() => 0),
+                    }))
+                );
+                return okJson({ database: db.databaseName, collections: counts });
+            })
+    );
+
+    server.tool(
+        'admin_db_query',
+        '[ADMIN ONLY] Query any MongoDB collection directly (read-only find with filter, projection, sort, limit).',
+        {
+            collection: z.string().min(1),
+            filter: z.record(z.any()).optional(),
+            projection: z.record(z.any()).optional(),
+            sort: z.record(z.any()).optional(),
+            limit: z.number().int().min(1).max(100).optional(),
+        },
+        async ({ collection, filter = {}, projection = { passwordHash: 0, authTokenHash: 0, tokenHash: 0 }, sort = { _id: -1 }, limit = 25 }) =>
+            withTool(authCtx, 'admin_db_query', null, { collection, limit }, async () => {
+                assertAdmin(authCtx);
+                const db = mongoose.connection.db;
+                const rows = await db
+                    .collection(collection)
+                    .find(filter, { projection })
+                    .sort(sort)
+                    .limit(limit)
+                    .toArray();
+                return okJson({ collection, count: rows.length, rows });
+            })
+    );
+
+    server.tool(
+        'admin_list_users',
+        '[ADMIN ONLY] List all Zenvora users, roles, blocked status, and their page permissions.',
+        {},
+        async () =>
+            withTool(authCtx, 'admin_list_users', null, {}, async () => {
+                assertAdmin(authCtx);
+                const [users, perms] = await Promise.all([
+                    User.find({}).select('-passwordHash -authTokenHash -otpCode').sort({ createdAt: -1 }).lean(),
+                    Permission.find({}).lean(),
+                ]);
+                const permMap = new Map(perms.map((p) => [String(p.userId), p.pages || []]));
+                return okJson({
+                    count: users.length,
+                    users: users.map((u) => ({
+                        ...u,
+                        id: String(u._id),
+                        pages: u.role === 'admin' ? Permission.defaultsForRole('admin') : permMap.get(String(u._id)) || [],
+                    })),
+                });
+            })
+    );
+
+    server.tool(
+        'admin_update_user_permissions',
+        '[ADMIN ONLY] Grant or revoke page permissions for a specific Zenvora user.',
+        {
+            userId: z.string().min(1),
+            pages: z.array(z.string()),
+            confirm: z.boolean().describe('Must be true to modify user permissions'),
+        },
+        async ({ userId, pages, confirm }) =>
+            withTool(authCtx, 'admin_update_user_permissions', null, { userId, pages }, async () => {
+                assertAdmin(authCtx);
+                assertDestructiveAllowed(authCtx, confirm, 'admin_update_user_permissions');
+                const doc = await Permission.findOneAndUpdate(
+                    { userId },
+                    { $set: { pages } },
+                    { upsert: true, new: true }
+                ).lean();
+                return okJson({ userId, pages: doc.pages });
+            })
+    );
+
+    server.tool(
+        'admin_security_overview',
+        '[ADMIN ONLY] Inspect recent security alerts, blocked IPs, audit logs, and live gateway logs.',
+        {
+            limit: z.number().int().min(1).max(100).optional(),
+        },
+        async ({ limit = 30 }) =>
+            withTool(authCtx, 'admin_security_overview', null, { limit }, async () => {
+                assertAdmin(authCtx);
+                const [blockedIps, auditLogs] = await Promise.all([
+                    BlockedIp.find({}).sort({ createdAt: -1 }).limit(limit).lean(),
+                    UserAuditLog.find({}).sort({ createdAt: -1 }).limit(limit).lean(),
+                ]);
+                const liveLogs = typeof liveLogBus.getRecent === 'function' ? liveLogBus.getRecent(limit) : [];
+                return okJson({ blockedIps, auditLogs, liveLogs });
+            })
+    );
+
+    server.tool(
+        'admin_codebase_read',
+        '[ADMIN ONLY] Read a Zenvora source/config/doc file inside the workspace (secrets like .env are excluded) so the AI understands Zenvora code end-to-end.',
+        {
+            relativePath: z.string().min(1),
+            startLine: z.number().int().min(1).optional(),
+            endLine: z.number().int().min(1).optional(),
+        },
+        async ({ relativePath, startLine = 1, endLine = 200 }) =>
+            withTool(authCtx, 'admin_codebase_read', null, { relativePath }, async () => {
+                assertAdmin(authCtx);
+                const cleanRel = String(relativePath).replace(/^\/+/, '');
+                if (cleanRel === '.env' || cleanRel.startsWith('.env.') || cleanRel.includes('..')) {
+                    throw Object.assign(new Error('Access to .env or parent traversal is blocked.'), { status: 403 });
+                }
+                const full = path.resolve(WORKSPACE_ROOT, cleanRel);
+                if (!full.startsWith(WORKSPACE_ROOT)) {
+                    throw Object.assign(new Error('Path outside workspace.'), { status: 403 });
+                }
+                const text = fs.readFileSync(full, 'utf8');
+                const lines = text.split('\n');
+                const slice = lines.slice(Math.max(0, startLine - 1), Math.min(lines.length, endLine));
+                return okJson({
+                    relativePath: cleanRel,
+                    totalLines: lines.length,
+                    startLine,
+                    endLine: startLine + slice.length - 1,
+                    content: slice.join('\n'),
+                });
+            })
+    );
+
+    // ------------------------------------------------------------------
+    // 8. MCP Resources
+    // ------------------------------------------------------------------
+    server.resource('zenvora-devices', 'zenvora://devices', async (uri) => {
+        assertMcpPage(authCtx, 'devices', 'read:devices');
+        const query =
+            authCtx.isAdmin || userHasPage(authCtx.pages, 'devices.any')
+                ? {}
+                : { userId: authCtx.userId };
+        const docs = await Device.find(query).lean();
+        return {
+            contents: [
+                {
+                    uri: uri.href,
+                    mimeType: 'application/json',
+                    text: JSON.stringify(
+                        docs.map((d) => ({
+                            deviceId: d.deviceId,
+                            hostname: d.hostname,
+                            platform: d.platform,
+                            agentVersion: d.agentVersion || '1.1',
+                            online: isDeviceOnline(d.deviceId),
+                        })),
+                        null,
+                        2
+                    ),
+                },
+            ],
+        };
+    });
+
+    server.resource('zenvora-architecture', 'zenvora://architecture', async (uri) => {
+        assertAdmin(authCtx);
+        const archPath = path.join(WORKSPACE_ROOT, 'SYSTEM_ARCHITECTURE_AND_FLOW.md');
+        const planPath = path.join(WORKSPACE_ROOT, 'ZENVORA_MCP_PLAN.md');
+        const content = [
+            fs.existsSync(planPath) ? fs.readFileSync(planPath, 'utf8') : '',
+            fs.existsSync(archPath) ? fs.readFileSync(archPath, 'utf8').slice(0, 12000) : '',
+        ]
+            .filter(Boolean)
+            .join('\n\n---\n\n');
+        return {
+            contents: [{ uri: uri.href, mimeType: 'text/markdown', text: content }],
+        };
+    });
+
+    return server;
+}
+
+module.exports = {
+    createZenvoraMcpServer,
+};

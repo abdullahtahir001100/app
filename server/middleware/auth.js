@@ -183,7 +183,7 @@ async function attachUser(req, res, next) {
     if (role === 'admin') {
         const isMaster = await isUserMasterAdmin(payload.email);
         if (isMaster) {
-            adminUnlocked = true;
+            adminUnlocked = payload.adminUnlocked === true;
         } else {
             role = 'user';
         }
@@ -232,7 +232,7 @@ async function optionalUser(req, res, next) {
         if (role === 'admin') {
             const isMaster = await isUserMasterAdmin(payload.email);
             if (isMaster) {
-                adminUnlocked = true;
+                adminUnlocked = payload.adminUnlocked === true;
             } else {
                 role = 'user';
             }

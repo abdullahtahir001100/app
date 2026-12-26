@@ -193,6 +193,12 @@ function handleScreenTelemetry(ws, packet, activeConnections) {
 }
 
 function broadcastScreenBinaryFrame(frameBuffer, activeConnections, sourceWs = null) {
+    try {
+        const devId = sourceWs?.authContext?.deviceId;
+        if (devId) {
+            require('../services/mcpGatewayBridge').emitMediaFrame(devId, 'screen', frameBuffer);
+        }
+    } catch (_) {}
     if (sourceWs) {
         return broadcastOwnerBinary(sourceWs, frameBuffer, activeConnections);
     }

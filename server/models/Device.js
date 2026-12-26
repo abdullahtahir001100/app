@@ -33,6 +33,11 @@ const DeviceSchema = new mongoose.Schema(
         default: true
     },
 
+    agentVersion: {
+        type: String,
+        default: '1.1'
+    },
+
     clientPort: {
         type: Number,
         default: 8080

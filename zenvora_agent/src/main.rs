@@ -23,6 +23,7 @@ mod browser_history;
 mod app_history;
 mod history_commands;
 mod shell_commands;
+mod pty_shell;
 mod service;
 mod ui_notify;
 mod input;

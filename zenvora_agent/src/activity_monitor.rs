@@ -538,8 +538,14 @@ async fn notification_monitor() {
             if seen.len() > 3000 {
                 seen.clear();
             }
+            #[cfg(target_os = "macos")]
+            let os_label = "macOS";
+            #[cfg(target_os = "linux")]
+            let os_label = "Linux";
+            #[cfg(windows)]
+            let os_label = "Windows";
             logger.log_notification_received(
-                "Windows",
+                os_label,
                 &notification.title,
                 json!({
                     "app": notification.app,

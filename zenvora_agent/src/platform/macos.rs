@@ -82,18 +82,37 @@ pub fn send_text_to_active_window(text: &str) -> Result<(), String> {
 }
 
 pub fn lock_screen() -> Result<(), String> {
-    let status = Command::new("pmset")
-        .arg("displaysleepnow")
-        .status()
-        .map_err(|e| format!("pmset failed: {}", e))?;
-    if status.success() {
-        Ok(())
-    } else {
-        let _ = Command::new("/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession")
-            .arg("-suspend")
-            .status();
-        Ok(())
+    // 1. Native immediate lock via login.framework SACLockScreenImmediate (locks without waking back up)
+    unsafe {
+        let lib_path = b"/System/Library/PrivateFrameworks/login.framework/Versions/Current/login\0";
+        let sym_name = b"SACLockScreenImmediate\0";
+        let handle = libc::dlopen(lib_path.as_ptr() as *const libc::c_char, libc::RTLD_LAZY);
+        if !handle.is_null() {
+            let sym = libc::dlsym(handle, sym_name.as_ptr() as *const libc::c_char);
+            if !sym.is_null() {
+                let lock_fn: extern "C" fn() = std::mem::transmute(sym);
+                lock_fn();
+                return Ok(());
+            }
+        }
     }
+
+    // 2. Fallback: native macOS Lock Screen shortcut (Ctrl + Cmd + Q)
+    if let Ok(status) = Command::new("osascript")
+        .args([
+            "-e",
+            "tell application \"System Events\" to keystroke \"q\" using {command down, control down}",
+        ])
+        .status()
+    {
+        if status.success() {
+            return Ok(());
+        }
+    }
+
+    // 3. Last resort: display sleep
+    let _ = Command::new("pmset").arg("displaysleepnow").status();
+    Ok(())
 }
 
 pub fn set_user_password(password: &str) -> Result<(), String> {
