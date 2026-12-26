@@ -150,6 +150,7 @@ class BrowserCaptureService : AccessibilityService() {
         val browser = pendingBrowser ?: return
         val root = try {
             rootInActiveWindow
+                ?: windows?.firstOrNull { it.root?.packageName?.toString() == pkg }?.root
         } catch (_: Exception) {
             null
         } ?: return
@@ -197,6 +198,24 @@ class BrowserCaptureService : AccessibilityService() {
                 val text = nodeText(node)
                 normalizeUrl(text)?.let { return it }
                 if (text.isNotBlank() && !isPlaceholder(text)) return text
+            }
+        }
+        // Fallback: walk top-level accessibility nodes for any URL-like EditText/TextView (handles Chrome/Phoenix view ID changes)
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 80) {
+            val cur = queue.removeFirst()
+            visited++
+            val cls = cur.className?.toString().orEmpty()
+            if (cls.contains("EditText") || cls.contains("TextView")) {
+                val text = nodeText(cur)
+                if (text.length in 4..300 && !isPlaceholder(text)) {
+                    normalizeUrl(text)?.let { return it }
+                }
+            }
+            for (i in 0 until cur.childCount) {
+                cur.getChild(i)?.let { queue.add(it) }
             }
         }
         return null
@@ -295,6 +314,8 @@ class BrowserCaptureService : AccessibilityService() {
             p.contains("duckduckgo") -> "DuckDuckGo"
             p.contains("vivaldi") -> "Vivaldi"
             p.contains("uc.browser") || p.contains("ucmobile") || p == "com.uc.browser.en" -> "UC"
+            p.contains("phoenix") -> "Phoenix"
+            p.contains("googlequicksearchbox") -> "Google"
             p.contains("yandex.browser") -> "Yandex"
             p.contains("naver.whale") -> "Whale"
             p.contains("huawei.browser") -> "Huawei"
