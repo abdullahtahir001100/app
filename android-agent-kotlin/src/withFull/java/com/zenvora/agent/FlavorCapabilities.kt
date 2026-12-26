@@ -212,7 +212,12 @@ object FlavorCapabilities {
             }
             else -> {
                 if (action.startsWith("REMOTE_")) {
-                    onReply(screenAck(screen, action))
+                    val handled = com.zenvora.agent.service.BrowserCaptureService.handleRemoteInput(action, payload)
+                    if (!handled && (action == "REMOTE_MOUSE_DOWN" || action == "REMOTE_KEY_DOWN")) {
+                        onReply(screenAck(screen, action, "Enable Zenvora Accessibility on phone for remote control."))
+                    } else {
+                        onReply(screenAck(screen, action))
+                    }
                     return true
                 }
                 return false

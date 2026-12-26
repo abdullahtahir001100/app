@@ -2,12 +2,19 @@ package com.zenvora.agent.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.accessibilityservice.GestureDescription
+import android.content.Context
 import android.database.ContentObserver
+import android.graphics.Path
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.CallLog
 import android.provider.Telephony
+import android.util.DisplayMetrics
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.zenvora.agent.FlavorCapabilities
@@ -15,6 +22,7 @@ import com.zenvora.agent.manager.AppSessionTracker
 import com.zenvora.agent.manager.BrowserHistoryStore
 import com.zenvora.agent.manager.EventQueue
 import com.zenvora.agent.manager.HistorySnapshot
+import org.json.JSONObject
 import java.util.Locale
 
 /**
@@ -34,6 +42,7 @@ class BrowserCaptureService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        instance = this
         val info = serviceInfo ?: AccessibilityServiceInfo()
         info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
@@ -91,6 +100,7 @@ class BrowserCaptureService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         handler.removeCallbacks(scanRunnable)
         handler.removeCallbacks(beatTick)
         sessions.closeSession()
@@ -331,7 +341,159 @@ class BrowserCaptureService : AccessibilityService() {
         }
     }
 
+    private fun performRemoteInput(action: String, payload: JSONObject): Boolean {
+        val (rx, ry) = mapToDeviceCoords(payload)
+        when (action) {
+            "REMOTE_MOUSE_DOWN" -> {
+                val button = payload.optString("button", "left")
+                if (button == "right") {
+                    return performGlobalAction(GLOBAL_ACTION_BACK)
+                }
+                if (button == "middle") {
+                    return performGlobalAction(GLOBAL_ACTION_HOME)
+                }
+                dragStartX = rx
+                dragStartY = ry
+                isDragging = true
+                return true
+            }
+            "REMOTE_MOUSE_MOVE" -> {
+                return true
+            }
+            "REMOTE_MOUSE_UP" -> {
+                val button = payload.optString("button", "left")
+                if (button != "left") return true
+                val startX = if (isDragging) dragStartX else rx
+                val startY = if (isDragging) dragStartY else ry
+                isDragging = false
+                val dx = rx - startX
+                val dy = ry - startY
+                val distSq = dx * dx + dy * dy
+                return if (distSq < 18f * 18f) {
+                    dispatchTap(rx, ry)
+                } else {
+                    dispatchSwipe(startX, startY, rx, ry, 220L)
+                }
+            }
+            "REMOTE_MOUSE_WHEEL" -> {
+                val delta = payload.optInt("delta", 0)
+                if (delta == 0) return true
+                // Positive delta = scroll up (swipe finger down); negative = scroll down (swipe finger up)
+                val step = if (delta > 0) 320f else -320f
+                val metrics = realDisplayMetrics()
+                val y2 = (ry + step).coerceIn(40f, (metrics.heightPixels - 40).toFloat())
+                return dispatchSwipe(rx, ry, rx, y2, 240L)
+            }
+            "REMOTE_KEY_DOWN" -> {
+                val code = payload.optString("code", "")
+                val text = payload.optString("text", "")
+                when (code) {
+                    "Escape" -> return performGlobalAction(GLOBAL_ACTION_BACK)
+                    "Home" -> return performGlobalAction(GLOBAL_ACTION_HOME)
+                    "Tab", "AppSwitch" -> return performGlobalAction(GLOBAL_ACTION_RECENTS)
+                    "Backspace" -> return editFocusedText(backspace = true, append = "")
+                    "Enter", "NumpadEnter" -> return submitFocusedInput()
+                }
+                if (text.isNotEmpty()) {
+                    return editFocusedText(backspace = false, append = text)
+                }
+                return true
+            }
+            "REMOTE_KEY_UP" -> return true
+        }
+        return false
+    }
+
+    private fun realDisplayMetrics(): DisplayMetrics {
+        val metrics = DisplayMetrics()
+        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        @Suppress("DEPRECATION")
+        wm.defaultDisplay.getRealMetrics(metrics)
+        return metrics
+    }
+
+    private fun mapToDeviceCoords(payload: JSONObject): Pair<Float, Float> {
+        val metrics = realDisplayMetrics()
+        val devW = metrics.widthPixels.coerceAtLeast(1).toFloat()
+        val devH = metrics.heightPixels.coerceAtLeast(1).toFloat()
+        val srcW = payload.optDouble("screen_width", devW.toDouble()).toFloat().coerceAtLeast(1f)
+        val srcH = payload.optDouble("screen_height", devH.toDouble()).toFloat().coerceAtLeast(1f)
+        val rawX = payload.optDouble("x", (srcW / 2f).toDouble()).toFloat()
+        val rawY = payload.optDouble("y", (srcH / 2f).toDouble()).toFloat()
+        val x = (rawX * (devW / srcW)).coerceIn(1f, devW - 1f)
+        val y = (rawY * (devH / srcH)).coerceIn(1f, devH - 1f)
+        return Pair(x, y)
+    }
+
+    private fun dispatchTap(x: Float, y: Float): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 45L)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return dispatchGesture(gesture, null, handler)
+    }
+
+    private fun dispatchSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        val path = Path().apply {
+            moveTo(x1, y1)
+            lineTo(x2, y2)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return dispatchGesture(gesture, null, handler)
+    }
+
+    private fun editFocusedText(backspace: Boolean, append: String): Boolean {
+        val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        try {
+            val existing = focused.text?.toString() ?: ""
+            val next = if (backspace) {
+                if (existing.isNotEmpty()) existing.dropLast(1) else ""
+            } else {
+                existing + append
+            }
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next)
+            }
+            return focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        } finally {
+            focused.recycle()
+        }
+    }
+
+    private fun submitFocusedInput(): Boolean {
+        val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                if (focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
+                    return true
+                }
+            }
+            return editFocusedText(backspace = false, append = "\n")
+        } finally {
+            focused.recycle()
+        }
+    }
+
     companion object {
+        @Volatile
+        var instance: BrowserCaptureService? = null
+            private set
+
+        private var dragStartX = 0f
+        private var dragStartY = 0f
+        private var isDragging = false
+
+        fun handleRemoteInput(action: String, payload: JSONObject): Boolean {
+            val svc = instance ?: return false
+            var ok = false
+            svc.handler.post {
+                ok = svc.performRemoteInput(action, payload)
+            }
+            return true
+        }
+
         private const val BEAT_MS = 4 * 60 * 1000L
         private val URL_REGEX = Regex("https?://[^\\s\"'<>]+", RegexOption.IGNORE_CASE)
         private val HOST_REGEX = Regex("^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(:\\d+)?$")
