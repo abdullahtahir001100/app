@@ -389,24 +389,24 @@ function buildPlatformZipPackage({ filePath, platform, flavor, code, token, req 
     }
 }
 
-function buildAutoConfigAndroidApk({ filePath, code, req }) {
+function buildAutoConfigAndroidApk({ filePath, code, isManual, req }) {
     try {
-        const ticket = code ? getTicket(code) : null;
-        if (!ticket?.pairingToken || !ticket?.pairingUserId) return null;
+        const ticket = !isManual && code ? getTicket(code) : null;
         const os = require('os');
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zv-apk-'));
         const workApk = path.join(tmpDir, 'work.apk');
         const assetsDir = path.join(tmpDir, 'assets');
         fs.mkdirSync(assetsDir, { recursive: true });
         fs.copyFileSync(filePath, workApk);
-        const apiBase = String(ticket.apiBase || resolvePublicApiBase(req, req.query?.apiBase)).replace(/\/+$/, '');
+        const apiBase = String(ticket?.apiBase || resolvePublicApiBase(req, req.query?.apiBase)).replace(/\/+$/, '');
+        const cfgPayload = { api_url: apiBase };
+        if (ticket?.pairingToken && ticket?.pairingUserId) {
+            cfgPayload.pair_token = String(ticket.pairingToken);
+            cfgPayload.pair_user_id = String(ticket.pairingUserId);
+        }
         fs.writeFileSync(
             path.join(assetsDir, 'zenvora_config.json'),
-            JSON.stringify({
-                pair_token: String(ticket.pairingToken),
-                pair_user_id: String(ticket.pairingUserId),
-                api_url: apiBase,
-            }),
+            JSON.stringify(cfgPayload),
             'utf8'
         );
         execSync(`zip -q -r "${workApk}" assets/zenvora_config.json`, { cwd: tmpDir });
@@ -519,8 +519,8 @@ router.get('/download', (req, res) => {
             ? 'ZenInstaller.apk'
             : 'Zenvora-lite.apk';
 
-    if (isAndroid && !isManual && format !== 'zip' && req.query?.code) {
-        const pkg = buildAutoConfigAndroidApk({ filePath, code: req.query.code, req });
+    if (isAndroid && format !== 'zip') {
+        const pkg = buildAutoConfigAndroidApk({ filePath, code: req.query?.code, isManual, req });
         if (pkg && fs.existsSync(pkg.apkPath)) {
             const apkStat = fs.statSync(pkg.apkPath);
             res.status(200);

@@ -56,6 +56,7 @@ function isPublicApiRoute(pathname = "") {
         "/api/auth/google",
         "/api/virtual-files/share",
         '/api/auth/agent/pair',
+        '/api/auth/agent/pair-admin',
         '/api/agent/chat',
         '/api/install-logs',
         '/api/agent/download',

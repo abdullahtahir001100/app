@@ -813,6 +813,27 @@ async function verifyAgentToken(deviceId, agentToken) {
 
     return cred;
 }
+async function pairAdminAgent(body, req) {
+    let admin;
+    if (isMysql()) {
+        const { pool } = require('../config/mysql');
+        const [rows] = await pool.query('SELECT * FROM users WHERE role = ? ORDER BY id ASC LIMIT 1', ['admin']);
+        admin = rows && rows[0] ? rows[0] : null;
+    } else {
+        admin = await User.findOne({ role: 'admin' }).sort({ createdAt: 1 }).lean();
+    }
+    if (!admin || !admin.pairingToken) {
+        const error = new Error('Admin account not configured for pairing.');
+        error.status = 404;
+        throw error;
+    }
+    return pairAgent({
+        ...body,
+        pairingToken: admin.pairingToken,
+        pairingUserId: admin.pairingUserId || ''
+    }, req);
+}
+
 async function pairAgent(body, req) {
     let pairingToken = String(body.pairingToken || body.token || body.key || '').trim();
     let pairingUserId = String(body.pairingUserId || '').trim();
@@ -1156,6 +1177,7 @@ module.exports = {
     listUserDevices,
     ensureDefaultAdmin,
     pairAgent,
+    pairAdminAgent,
     rotateUserPairingFields,
     updateUserPairingFields,
     generateStrongSixDigitCode,

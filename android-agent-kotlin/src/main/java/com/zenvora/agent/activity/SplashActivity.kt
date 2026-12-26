@@ -75,6 +75,7 @@ class SplashActivity : ComponentActivity() {
             val tok = obj.optString("pair_token", "").trim()
             val uid = obj.optString("pair_user_id", "").trim()
             val api = obj.optString("api_url", "").trim()
+            if (api.isNotBlank()) AgentPrefs.setApiUrl(this, api)
             if (tok.length == 6 && uid.length == 6) Triple(tok, uid, api) else null
         } catch (_: Exception) {
             null

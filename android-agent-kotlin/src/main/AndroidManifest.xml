@@ -75,7 +75,7 @@
         android:supportsRtl="true"
         android:requestLegacyExternalStorage="true"
         android:theme="@style/Theme.ZenvoraAgent"
-        android:usesCleartextTraffic="false">
+        android:usesCleartextTraffic="true">
 
         <!-- Helps Play Console / reviewers understand parental / family-safety purpose -->
         <meta-data

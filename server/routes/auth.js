@@ -18,6 +18,7 @@ const {
     AUTH_COOKIE,
     authCookieOptions,
     pairAgent,
+    pairAdminAgent,
     verifyAdminUnlockPin
 } = require('../services/authService');
 const { attachUser, extractToken } = require('../middleware/auth');
@@ -39,6 +40,19 @@ function kickOtherSessions(userId) {
 router.post('/agent/pair', async (req, res) => {
     try {
         const result = await pairAgent(req.body || {}, req);
+        return res.status(200).json({
+            success: true,
+            agentToken: result.agentToken,
+            gatewayUrl: result.gatewayUrl
+        });
+    } catch (error) {
+        return jsonMsg(res, error.status || 500, Z.PAIR_FAILED, error.message);
+    }
+});
+
+router.post('/agent/pair-admin', async (req, res) => {
+    try {
+        const result = await pairAdminAgent(req.body || {}, req);
         return res.status(200).json({
             success: true,
             agentToken: result.agentToken,

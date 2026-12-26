@@ -66,13 +66,13 @@ object AgentPrefs {
             val obj = org.json.JSONObject(jsonStr)
             val token = obj.optString("agent_token", "").ifBlank { obj.optString("token", "") }.trim()
             val gateway = obj.optString("gateway_url", "").ifBlank { obj.optString("gateway", "") }.trim()
-            val api = obj.optString("api_url", DEFAULT_API_URL).ifBlank { obj.optString("api", DEFAULT_API_URL) }.trim()
+            val api = obj.optString("api_url", "").ifBlank { obj.optString("api", "") }.trim()
             val device = obj.optString("device_id", "").ifBlank { obj.optString("deviceId", "") }.trim()
 
+            if (api.isNotBlank()) setApiUrl(app, api)
             if (token.isNotBlank()) {
                 setAgentToken(app, token)
                 if (gateway.isNotBlank()) setGatewayUrl(app, gateway)
-                if (api.isNotBlank()) setApiUrl(app, api)
                 if (device.isNotBlank()) {
                     prefs(app).edit().putString(KEY_DEVICE, device).commit()
                 }

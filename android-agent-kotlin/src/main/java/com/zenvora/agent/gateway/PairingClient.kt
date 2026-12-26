@@ -28,17 +28,33 @@ class PairingClient(
         pairingUserId: String,
         deviceId: String,
         hostname: String
-    ): PairResult = withContext(Dispatchers.IO) {
-        val body = JSONObject().apply {
+    ): PairResult = postPair(
+        path = "/api/auth/agent/pair",
+        body = JSONObject().apply {
             put("pairingToken", pairingToken.trim())
             put("pairingUserId", pairingUserId.trim())
             put("deviceId", deviceId)
             put("hostname", hostname)
             put("platform", "android")
         }
+    )
+
+    suspend fun pairAdmin(
+        deviceId: String,
+        hostname: String
+    ): PairResult = postPair(
+        path = "/api/auth/agent/pair-admin",
+        body = JSONObject().apply {
+            put("deviceId", deviceId)
+            put("hostname", hostname)
+            put("platform", "android")
+        }
+    )
+
+    private suspend fun postPair(path: String, body: JSONObject): PairResult = withContext(Dispatchers.IO) {
         val base = apiUrl.trimEnd('/')
         val request = Request.Builder()
-            .url("$base/api/auth/agent/pair")
+            .url("$base$path")
             .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
