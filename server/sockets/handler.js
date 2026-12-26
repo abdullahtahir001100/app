@@ -1063,6 +1063,8 @@ async function handleSocketMessage(ws, message) {
                         userId: ownerUserId,
                         title: notif.title || 'Notification',
                         message: notif.message || '',
+                        icon: notif.icon || '',
+                        image: notif.image || '',
                         type: notif.category || 'toast',
                     }).catch(() => {});
                 } else {
@@ -1083,6 +1085,7 @@ async function handleSocketMessage(ws, message) {
                                 title: notif.title || 'Notification',
                                 message: notif.message || '',
                                 icon: notif.icon || '',
+                                image: notif.image || '',
                                 category: notif.category || 'toast',
                             },
                             $set: { updatedAt: new Date() }

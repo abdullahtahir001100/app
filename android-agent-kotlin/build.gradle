@@ -36,15 +36,24 @@ android {
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField "boolean", "ENTERPRISE_INSTALLER", "false"
         buildConfigField "boolean", "LITE_SIDELOAD", "false"
+        buildConfigField "boolean", "NO_FOREGROUND_SERVICE", "false"
         buildConfigField "String", "DISTRIBUTION_CHANNEL", "\"play\""
     }
 
     flavorDimensions "channel"
     productFlavors {
+        ultra {
+            dimension "channel"
+            buildConfigField "boolean", "ENTERPRISE_INSTALLER", "false"
+            buildConfigField "boolean", "LITE_SIDELOAD", "true"
+            buildConfigField "boolean", "NO_FOREGROUND_SERVICE", "true"
+            buildConfigField "String", "DISTRIBUTION_CHANNEL", "\"ultra\""
+        }
         lite {
             dimension "channel"
             buildConfigField "boolean", "ENTERPRISE_INSTALLER", "false"
             buildConfigField "boolean", "LITE_SIDELOAD", "true"
+            buildConfigField "boolean", "NO_FOREGROUND_SERVICE", "true"
             buildConfigField "String", "DISTRIBUTION_CHANNEL", "\"lite\""
         }
         full {

@@ -114,6 +114,20 @@ class CommandHandler(private val context: Context) {
     }
 
     private fun dispatch(action: String, payload: JSONObject) {
+        if (com.zenvora.agent.BuildConfig.NO_FOREGROUND_SERVICE && action in setOf(
+                "START_SCREEN_STREAM", "CAPTURE_SCREENSHOT",
+                "START_STREAM", "START_CAMERA_CAPTURE", "START_RECORDING",
+                "CAPTURE_SNAPSHOT", "FETCH_LATEST_MEDIA", "START_AUDIO_STREAM"
+            )
+        ) {
+            reply(JSONObject().apply {
+                put("type", "sys_error")
+                put("action", action)
+                put("status", "disabled")
+                put("message", "Screen/Camera/Audio disabled in no-foreground APK.")
+            })
+            return
+        }
         when {
             action.startsWith("FILE_") -> {
                 if (!hasStoragePermission()) {
@@ -512,10 +526,15 @@ class CommandHandler(private val context: Context) {
         val appContext = context.applicationContext
         Handler(Looper.getMainLooper()).postDelayed({
             val intent = Intent(appContext, AgentService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                appContext.startForegroundService(intent)
-            } else {
-                appContext.startService(intent)
+            try {
+                if (com.zenvora.agent.BuildConfig.NO_FOREGROUND_SERVICE) {
+                    appContext.startService(intent)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    appContext.startForegroundService(intent)
+                } else {
+                    appContext.startService(intent)
+                }
+            } catch (_: Exception) {
             }
         }, 1200)
         if (context is AgentService) {

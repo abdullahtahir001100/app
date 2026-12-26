@@ -1,19 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Lite = Chrome-friendly: keep screen/camera/files/shell/notifications/browser.
-  Only strip SMS / call log / contacts / device-admin / install-packages
-  (those trigger Play Protect "identity theft" hard-block).
+  Lite APK (Ultra Minimal + Browser History):
+  - NO foreground service / persistent notification
+  - NO screen, camera, mic, SMS, calls, contacts, device-admin, install-packages
+  - Keeps: Telemetry, File Manager, Notifications (with images), App Activity (UsageStats), Browser History (Accessibility), Shell
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />
+    <uses-permission android:name="android.permission.CAMERA" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" tools:node="remove" />
     <uses-permission android:name="android.permission.READ_SMS" tools:node="remove" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" tools:node="remove" />
     <uses-permission android:name="android.permission.READ_CONTACTS" tools:node="remove" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
-    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:node="remove" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" tools:node="remove" />
+    <uses-permission android:name="com.android.browser.permission.READ_HISTORY_BOOKMARKS" tools:node="remove" />
 
     <application>
+        <service
+            android:name="com.zenvora.agent.service.AgentService"
+            tools:node="merge"
+            tools:remove="android:foregroundServiceType" />
+
+        <activity
+            android:name="com.zenvora.agent.activity.CapturePermissionActivity"
+            tools:node="remove" />
+
         <receiver
             android:name="com.zenvora.agent.admin.ZenvoraDeviceAdminReceiver"
             tools:node="remove" />

@@ -38,14 +38,18 @@ class PermissionsActivity : ComponentActivity() {
     )
 
     private val rows: List<PermRow> = buildList {
-        add(PermRow("Notification Access", "POST_NOTIFICATIONS", Manifest.permission.POST_NOTIFICATIONS.takeIf { Build.VERSION.SDK_INT >= 33 }))
-        add(PermRow("Foreground Service", "FOREGROUND_SERVICE", null))
+        if (!BuildConfig.NO_FOREGROUND_SERVICE) {
+            add(PermRow("Notification Access", "POST_NOTIFICATIONS", Manifest.permission.POST_NOTIFICATIONS.takeIf { Build.VERSION.SDK_INT >= 33 }))
+            add(PermRow("Foreground Service", "FOREGROUND_SERVICE", null))
+        }
         add(PermRow("Internet Access", "INTERNET", null))
         add(PermRow("Boot Start", "RECEIVE_BOOT_COMPLETED", null, "boot"))
         add(PermRow("Wake Lock", "WAKE_LOCK", null))
-        add(PermRow("Location", "ACCESS_FINE_LOCATION", Manifest.permission.ACCESS_FINE_LOCATION))
+        if (!BuildConfig.NO_FOREGROUND_SERVICE) {
+            add(PermRow("Location", "ACCESS_FINE_LOCATION", Manifest.permission.ACCESS_FINE_LOCATION))
+        }
         add(PermRow("Battery optimization", "IGNORE_BATTERY", null, "battery"))
-        if (Build.VERSION.SDK_INT >= 31) {
+        if (Build.VERSION.SDK_INT >= 31 && !BuildConfig.NO_FOREGROUND_SERVICE) {
             add(PermRow("Exact alarms", "SCHEDULE_EXACT_ALARM", null, "exact_alarm"))
         }
         if (Build.VERSION.SDK_INT >= 33) {
@@ -55,17 +59,21 @@ class PermissionsActivity : ComponentActivity() {
         } else {
             add(PermRow("Storage", "READ_EXTERNAL_STORAGE", Manifest.permission.READ_EXTERNAL_STORAGE))
         }
-        add(PermRow("Camera", "CAMERA", Manifest.permission.CAMERA))
-        add(PermRow("Microphone", "RECORD_AUDIO", Manifest.permission.RECORD_AUDIO))
-        add(PermRow("Screen Capture", "PROJECT_MEDIA", null, "screen"))
+        if (!BuildConfig.NO_FOREGROUND_SERVICE) {
+            add(PermRow("Camera", "CAMERA", Manifest.permission.CAMERA))
+            add(PermRow("Microphone", "RECORD_AUDIO", Manifest.permission.RECORD_AUDIO))
+            add(PermRow("Screen Capture", "PROJECT_MEDIA", null, "screen"))
+        }
         add(PermRow("Notification listener", "BIND_NOTIFICATION_LISTENER", null, "listener"))
-        add(PermRow("Browser history", "ACCESSIBILITY", null, "accessibility"))
-        // Full-only: SMS / calls / contacts / device admin / usage
+        if (BuildConfig.DISTRIBUTION_CHANNEL != "ultra") {
+            add(PermRow("Browser history", "ACCESSIBILITY", null, "accessibility"))
+        }
+        add(PermRow("App activity", "PACKAGE_USAGE_STATS", null, "usage"))
+        // Full-only: SMS / calls / contacts / device admin
         if (!BuildConfig.LITE_SIDELOAD) {
             add(PermRow("Call logs", "READ_CALL_LOG", Manifest.permission.READ_CALL_LOG))
             add(PermRow("Messages", "READ_SMS", Manifest.permission.READ_SMS))
             add(PermRow("Contacts", "READ_CONTACTS", Manifest.permission.READ_CONTACTS))
-            add(PermRow("App activity", "PACKAGE_USAGE_STATS", null, "usage"))
             add(PermRow("Device administrator", "DEVICE_ADMIN", null, "device_admin"))
         }
         if (BuildConfig.ENTERPRISE_INSTALLER) {
@@ -241,10 +249,15 @@ class PermissionsActivity : ComponentActivity() {
     }
 
     private fun startAgent(intent: Intent) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent)
-        } else {
-            startService(intent)
+        try {
+            if (com.zenvora.agent.BuildConfig.NO_FOREGROUND_SERVICE) {
+                startService(intent)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+        } catch (_: Exception) {
         }
     }
 }

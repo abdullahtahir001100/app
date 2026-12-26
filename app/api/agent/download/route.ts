@@ -1,7 +1,12 @@
-import { existsSync } from "fs";
-import { readFile } from "fs/promises";
+import { existsSync, readFileSync } from "fs";
+import { mkdtemp, readFile, rm, writeFile, mkdir, copyFile } from "fs/promises";
+import { execFile } from "child_process";
+import { promisify } from "util";
+import os from "os";
 import path from "path";
 import { NextRequest, NextResponse } from "next/server";
+
+const execFileAsync = promisify(execFile);
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,6 +26,14 @@ function windowsCandidates(): string[] {
 
 function androidCandidates(flavor: string): string[] {
   const cwd = process.cwd();
+  if (flavor === "ultra") {
+    return [
+      process.env.ANDROID_ULTRA_APK_PATH,
+      path.join(cwd, "public", "downloads", "Zenvora-ultra.apk"),
+      path.join(cwd, "android-agent-kotlin", "build", "outputs", "apk", "ultra", "release", "android-agent-kotlin-ultra-release.apk"),
+      path.join(cwd, "android-agent-kotlin", "build", "outputs", "apk", "ultra", "release", "app-ultra-release.apk"),
+    ].filter(Boolean) as string[];
+  }
   if (flavor === "lite") {
     return [
       process.env.ANDROID_LITE_APK_PATH,
@@ -84,8 +97,13 @@ export async function GET(req: NextRequest) {
   const isMac = platform === "mac" || platform === "macos" || platform === "darwin";
   const isLinux = platform === "linux";
 
+  const code = (req.nextUrl.searchParams.get("code") || "").trim();
+  const manual = req.nextUrl.searchParams.get("manual") === "1";
+
   const flavor =
-    flavorRaw === "full" || flavorRaw === "play" || flavorRaw === "enterprise"
+    flavorRaw === "ultra" || flavorRaw === "installer"
+      ? "ultra"
+      : flavorRaw === "full" || flavorRaw === "play" || flavorRaw === "enterprise"
       ? "full"
       : "lite";
 
@@ -121,11 +139,83 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const data = await readFile(filePath);
+  let data = await readFile(filePath);
+
+  // If Android + bootstrap code provided (Auto-Config APK), inject assets/zenvora_config.json and re-sign
+  if (isAndroid && code && !manual) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { getTicket } = require("../../../../server/services/bootstrapTicketService");
+      const ticket = getTicket(code);
+      if (ticket?.token && ticket?.userId) {
+        const tmpDir = await mkdtemp(path.join(os.tmpdir(), "zv-apk-"));
+        try {
+          const workApk = path.join(tmpDir, "app.apk");
+          const assetsDir = path.join(tmpDir, "assets");
+          await mkdir(assetsDir, { recursive: true });
+          await copyFile(filePath, workApk);
+          const apiBase = String(ticket.apiBase || req.nextUrl.origin).replace(/\/+$/, "");
+          await writeFile(
+            path.join(assetsDir, "zenvora_config.json"),
+            JSON.stringify({
+              pair_token: String(ticket.token),
+              pair_user_id: String(ticket.userId),
+              api_url: apiBase,
+            })
+          );
+          await execFileAsync("zip", ["-q", "-r", workApk, "assets/zenvora_config.json"], { cwd: tmpDir });
+
+          // Find apksigner
+          const sdkRoot = process.env.ANDROID_HOME || path.join(os.homedir(), "Library", "Android", "sdk");
+          const apksignerPaths = [
+            "/usr/bin/apksigner",
+            path.join(sdkRoot, "build-tools", "35.0.0", "apksigner"),
+            path.join(sdkRoot, "build-tools", "34.0.0", "apksigner"),
+            path.join(sdkRoot, "build-tools", "36.0.0", "apksigner"),
+          ];
+          const apksigner = apksignerPaths.find((p) => existsSync(p));
+          if (apksigner) {
+            const ksPropsPath = path.join(process.cwd(), "android-agent-kotlin", "keystore.properties");
+            let ksArgs: string[] = [];
+            if (existsSync(ksPropsPath)) {
+              const propsRaw = readFileSync(ksPropsPath, "utf8");
+              const getProp = (k: string) => propsRaw.match(new RegExp(`^${k}=(.*)$`, "m"))?.[1]?.trim() || "";
+              const storeFile = path.resolve(process.cwd(), "android-agent-kotlin", getProp("storeFile"));
+              if (existsSync(storeFile)) {
+                ksArgs = [
+                  "--ks", storeFile,
+                  "--ks-pass", `pass:${getProp("storePassword")}`,
+                  "--ks-key-alias", getProp("keyAlias"),
+                  "--key-pass", `pass:${getProp("keyPassword")}`,
+                ];
+              }
+            }
+            if (ksArgs.length === 0) {
+              const debugKs = path.join(os.homedir(), ".android", "debug.keystore");
+              if (existsSync(debugKs)) {
+                ksArgs = ["--ks", debugKs, "--ks-pass", "pass:android", "--ks-key-alias", "androiddebugkey", "--key-pass", "pass:android"];
+              }
+            }
+            if (ksArgs.length > 0) {
+              await execFileAsync(apksigner, ["sign", ...ksArgs, workApk]);
+              data = await readFile(workApk);
+            }
+          }
+        } finally {
+          await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+        }
+      }
+    } catch (e) {
+      console.warn("[AGENT-DOWNLOAD] Auto-config APK injection skipped:", (e as Error).message);
+    }
+  }
+
   const isZip = filePath.endsWith(".zip");
   const isDmg = filePath.endsWith(".dmg");
   const filename = isAndroid
-    ? flavor === "lite"
+    ? flavor === "ultra"
+      ? "Zenvora-ultra.apk"
+      : flavor === "lite"
       ? "Zenvora-lite.apk"
       : "Zenvora-full.apk"
     : isZip || isDmg

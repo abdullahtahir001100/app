@@ -314,6 +314,7 @@ class AgentService : Service() {
     }
 
     private fun startInForeground() {
+        if (com.zenvora.agent.BuildConfig.NO_FOREGROUND_SERVICE) return
         createServiceNotificationChannel()
         val notification = buildNotification()
         try {
@@ -346,6 +347,7 @@ class AgentService : Service() {
     }
 
     private fun updateMediaForeground() {
+        if (com.zenvora.agent.BuildConfig.NO_FOREGROUND_SERVICE) return
         createServiceNotificationChannel()
         val notification = buildNotification()
         try {

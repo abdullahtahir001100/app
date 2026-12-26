@@ -28,7 +28,9 @@ object KeepAlive {
         val app = context.applicationContext
         val intent = Intent(app, AgentService::class.java)
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (com.zenvora.agent.BuildConfig.NO_FOREGROUND_SERVICE) {
+                app.startService(intent)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 app.startForegroundService(intent)
             } else {
                 app.startService(intent)

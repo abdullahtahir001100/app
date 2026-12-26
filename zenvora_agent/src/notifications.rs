@@ -24,7 +24,62 @@ pub struct SystemNotification {
     pub message: String,
     pub timestamp: String,
     pub icon: String,
+    #[serde(default)]
+    pub image: String,
     pub category: String,
+}
+
+fn encode_image_file_as_data_uri(raw_path: &str) -> String {
+    use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+    let cleaned = raw_path
+        .trim()
+        .trim_start_matches("file:///")
+        .trim_start_matches("file://");
+    if cleaned.is_empty() || cleaned.starts_with("ms-appx:") || cleaned.starts_with("http") {
+        return String::new();
+    }
+    let path = std::path::Path::new(cleaned);
+    let Ok(meta) = std::fs::metadata(path) else {
+        return String::new();
+    };
+    if !meta.is_file() || meta.len() == 0 || meta.len() > 400_000 {
+        return String::new();
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return String::new();
+    };
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("png")
+        .to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => "image/png",
+    };
+    format!("data:{};base64,{}", mime, B64.encode(bytes))
+}
+
+fn extract_toast_image(xml: &str) -> String {
+    let mut cursor = xml;
+    while let Some(img_idx) = cursor.find("<image") {
+        let rest = &cursor[img_idx..];
+        let Some(end_tag) = rest.find('>') else { break };
+        let tag = &rest[..end_tag];
+        if let Some(src_idx) = tag.find("src=\"") {
+            let after = &tag[src_idx + 5..];
+            if let Some(q) = after.find('"') {
+                let uri = encode_image_file_as_data_uri(&after[..q]);
+                if !uri.is_empty() {
+                    return uri;
+                }
+            }
+        }
+        cursor = &rest[end_tag + 1..];
+    }
+    String::new()
 }
 
 use tokio::sync::broadcast;
@@ -253,7 +308,8 @@ impl NotificationCapture {
                                 let (title, msg) = parse_toast_xml(&xml);
                                 if !title.is_empty() || !msg.is_empty() {
                                     let app = clean_app_name(&app_id);
-                                    Some((id, app, title, msg))
+                                    let img = extract_toast_image(&xml);
+                                    Some((id, app, title, msg, img))
                                 } else {
                                     None
                                 }
@@ -280,7 +336,8 @@ impl NotificationCapture {
                                 .filter_map(|(id, app_id, xml)| {
                                     let (title, msg) = parse_toast_xml(&xml);
                                     if !title.is_empty() || !msg.is_empty() {
-                                        Some((id, app_id, title, msg))
+                                        let img = extract_toast_image(&xml);
+                                        Some((id, app_id, title, msg, img))
                                     } else {
                                         None
                                     }
@@ -295,7 +352,7 @@ impl NotificationCapture {
                 }
             };
 
-            for (id, app, title, message) in notifications {
+            for (id, app, title, message, image) in notifications {
                 if id > *last_id {
                     *last_id = id;
                 }
@@ -305,6 +362,7 @@ impl NotificationCapture {
                     message,
                     timestamp: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
                     icon: String::new(),
+                    image,
                     category: "toast".to_string(),
                 });
             }
@@ -382,6 +440,7 @@ impl NotificationCapture {
                             message,
                             timestamp: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
                             icon: String::new(),
+                            image: String::new(),
                             category: "toast".to_string(),
                         });
                     }
@@ -442,7 +501,7 @@ impl NotificationCapture {
     }
 
     #[cfg(target_os = "macos")]
-    fn parse_macos_bplist(bytes: &[u8]) -> Option<(String, String, String)> {
+    fn parse_macos_bplist(bytes: &[u8]) -> Option<(String, String, String, String)> {
         use std::io::Write;
         use std::process::{Command, Stdio};
         let mut child = Command::new("plutil")
@@ -473,7 +532,18 @@ impl NotificationCapture {
         if title.is_empty() && body.is_empty() {
             return None;
         }
-        Some((app, title, body))
+        let mut image = String::new();
+        for key in ["path", "url", "atta", "image"] {
+            let val = Self::extract_plist_string(&xml, key);
+            if !val.is_empty() {
+                let uri = encode_image_file_as_data_uri(&val);
+                if !uri.is_empty() {
+                    image = uri;
+                    break;
+                }
+            }
+        }
+        Some((app, title, body, image))
     }
 
     #[cfg(target_os = "macos")]
@@ -575,7 +645,7 @@ impl NotificationCapture {
                 if rec_id > *last_id {
                     *last_id = rec_id;
                 }
-                if let Some((plist_app, title, message)) = Self::parse_macos_bplist(&data) {
+                if let Some((plist_app, title, message, image)) = Self::parse_macos_bplist(&data) {
                     let raw_app = if plist_app.is_empty() { &app_ident } else { &plist_app };
                     let app = Self::clean_macos_app_id(raw_app);
                     let unix_ts = (apple_ts + 978307200.0) as i64;
@@ -588,6 +658,7 @@ impl NotificationCapture {
                         message,
                         timestamp: ts_str,
                         icon: String::new(),
+                        image,
                         category: "macos".to_string(),
                     });
                 }

@@ -59,7 +59,7 @@ export default function DashboardPage() {
   const [windowsCliInlineOpen, setWindowsCliInlineOpen] = useState(false);
   const [cliPanelMode, setCliPanelMode] = useState<"command" | "logs">("command");
   const [pairingToken, setPairingToken] = useState<string | null>(null);
-  
+
   const [pairingUserId, setPairingUserId] = useState<string | null>(null);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [openControlMenu, setOpenControlMenu] = useState<string | null>(null);
@@ -474,11 +474,13 @@ export default function DashboardPage() {
                         className="w-full text-left px-3 py-2 hover:bg-accent/10 flex items-center justify-between"
                         onClick={() => {
                           setOpenPlatformMenu(false);
-                          setOpenAndroidMenu(true);
+                          setSelectedPlatform("android");
+                          setShowPairModal(true);
+                          void loadSession();
                         }}
                       >
                         <span>Android</span>
-                        <span className="text-xs text-muted-foreground">v8–v16</span>
+                        <span className="text-xs text-muted-foreground">APK</span>
                       </button>
                       <button
                         className="w-full text-left px-3 py-2 hover:bg-accent/10 flex items-center justify-between"
@@ -636,8 +638,8 @@ export default function DashboardPage() {
                           {activeCliPlatform === "mac"
                             ? "macOS — CLI"
                             : activeCliPlatform === "linux"
-                            ? "Linux — CLI"
-                            : "Windows — CLI"}
+                              ? "Linux — CLI"
+                              : "Windows — CLI"}
                           <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
                             All-in-One + UFO AI
                           </span>
@@ -646,8 +648,8 @@ export default function DashboardPage() {
                           {activeCliPlatform === "mac"
                             ? "Terminal · 1 command installs agent + binds UFO autonomous engine"
                             : activeCliPlatform === "linux"
-                            ? "Bash / Terminal · 1 command installs agent + binds UFO autonomous engine"
-                            : "Admin PowerShell · 1 command installs agent + binds UFO autonomous engine"}
+                              ? "Bash / Terminal · 1 command installs agent + binds UFO autonomous engine"
+                              : "Admin PowerShell · 1 command installs agent + binds UFO autonomous engine"}
                         </p>
                       </div>
                       <button
@@ -883,8 +885,8 @@ export default function DashboardPage() {
                           <div className="ml-auto flex items-center gap-2">
                             <div
                               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-mono ${device.status === "online"
-                                  ? "bg-green-500/20 text-green-700"
-                                  : "bg-gray-500/20 text-gray-700"
+                                ? "bg-green-500/20 text-green-700"
+                                : "bg-gray-500/20 text-gray-700"
                                 }`}
                             >
                               <span
@@ -903,12 +905,12 @@ export default function DashboardPage() {
                               <div className="flex-1 bg-border rounded-full h-2">
                                 <div
                                   className={`h-full rounded-full ${typeof device.battery === "number"
-                                      ? device.battery > 50
-                                        ? "bg-green-600"
-                                        : device.battery > 20
-                                          ? "bg-orange-600"
-                                          : "bg-red-600"
-                                      : "bg-transparent"
+                                    ? device.battery > 50
+                                      ? "bg-green-600"
+                                      : device.battery > 20
+                                        ? "bg-orange-600"
+                                        : "bg-red-600"
+                                    : "bg-transparent"
                                     }`}
                                   style={{ width: `${typeof device.battery === "number" ? device.battery : 0}%` }}
                                 />
@@ -1114,98 +1116,7 @@ export default function DashboardPage() {
             </DialogHeader>
 
             {/* Content */}
-            {selectedPlatform === "android" ? (
-              <div className="px-8 py-6 overflow-y-auto max-h-[calc(90vh-180px)] space-y-6">
-                <div>
-                  <h3 className="text-xl font-semibold mb-1">
-                    Install Zenvora (Android)
-                    {selectedAndroidVersion ? ` · Android ${selectedAndroidVersion}` : ""}
-                  </h3>
-                  <p className="text-sm text-muted-foreground">
-                    Do APK choose karo: <strong className="text-foreground">Lite</strong> (Play Protect soft) ya{" "}
-                    <strong className="text-foreground">Full</strong> (sab features + Device Admin).
-                  </p>
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="rounded-xl border border-border bg-muted/30 p-4">
-                    <p className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">Pair Token</p>
-                    <p className="mt-2 break-all font-mono text-lg text-foreground">{pairingToken ?? "Loading..."}</p>
-                  </div>
-                  <div className="rounded-xl border border-border bg-muted/30 p-4">
-                    <p className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">Pair User ID</p>
-                    <p className="mt-2 break-all font-mono text-lg text-foreground">{pairingUserId ?? "Loading..."}</p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      if (pairingToken) void copyText(pairingToken);
-                    }}
-                  >
-                    Copy Pair Token
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      if (pairingUserId) void copyText(pairingUserId);
-                    }}
-                  >
-                    Copy User ID
-                  </Button>
-                </div>
-
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-5 space-y-3 flex flex-col">
-                    <div>
-                      <p className="text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-                        Option A
-                      </p>
-                      <h4 className="text-lg font-semibold text-foreground mt-1">Lite APK</h4>
-                      <p className="text-sm text-muted-foreground mt-2">
-                        App name <strong className="text-foreground">Zenvora Lite</strong> — screen, camera, files,
-                        shell, notifications, browser. SMS / Device Admin nahi.
-                      </p>
-                      <ul className="mt-2 text-xs text-muted-foreground space-y-1 list-disc list-inside">
-                        <li>Install ke baad phone pe saari permissions ON karo (screen + accessibility)</li>
-                        <li>Naya build 1.9.4+ use karo — purani Lite broken thi</li>
-                      </ul>
-                    </div>
-                    <a href={androidLiteApkUrl} target="_blank" rel="noreferrer" className="mt-auto">
-                      <Button className="w-full bg-foreground text-background hover:bg-foreground/90">
-                        <DownloadCloud className="w-4 h-4 mr-2" />
-                        Download Lite APK
-                      </Button>
-                    </a>
-                  </div>
-
-                  <div className="rounded-xl border border-border bg-card p-5 space-y-3 flex flex-col">
-                    <div>
-                      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                        Option B
-                      </p>
-                      <h4 className="text-lg font-semibold text-foreground mt-1">Full APK</h4>
-                      <p className="text-sm text-muted-foreground mt-2">
-                        Sab kuch: SMS, calls, contacts, Device Admin, usage stats, install packages.
-                      </p>
-                      <ul className="mt-2 text-xs text-muted-foreground space-y-1 list-disc list-inside">
-                        <li>Lite ki saari cheezein + Phone page</li>
-                        <li>Device administrator + Lock / PIN / password / pattern change</li>
-                        <li>Play Protect hard-block ho sakta hai</li>
-                      </ul>
-                    </div>
-                    <a href={androidFullApkUrl} target="_blank" rel="noreferrer" className="mt-auto">
-                      <Button className="w-full" variant="outline">
-                        <DownloadCloud className="w-4 h-4 mr-2" />
-                        Download Full APK
-                      </Button>
-                    </a>
-                  </div>
-                </div>
-              </div>
-            ) : selectedPlatform === "ios" ? (
+            {selectedPlatform === "ios" ? (
               <div className="px-8 py-12 text-center">
                 <h3 className="text-2xl font-semibold mb-4">Coming soon</h3>
                 <p className="text-muted-foreground">Pairing for iOS is managed through TestFlight/App Store and gateway connector.</p>
@@ -1214,6 +1125,14 @@ export default function DashboardPage() {
               <div className="flex flex-col ">
                 <div className="px-8 ">
                   <div className="">
+                    {selectedPlatform === "android" ? (
+                      <div className="mb-5 rounded-lg border border-border bg-muted/20 p-4 text-xs text-muted-foreground space-y-1.5">
+                        <p className="font-medium text-foreground">Choose your Android package (all use the same setup flow):</p>
+                        <p><strong className="text-foreground">Ultra Minimal:</strong> Telemetry (battery, storage, IP), File Manager, Notifications (with images), App Activity, Shell — no foreground service, Play Protect friendly.</p>
+                        <p><strong className="text-foreground">Lite:</strong> Everything in Ultra Minimal + Browser History — no foreground service.</p>
+                        <p><strong className="text-foreground">Full (ADB Recommended):</strong> Complete access — Screen, Camera, Mic, Calls, SMS, Contacts, Device Admin, All Files.</p>
+                      </div>
+                    ) : null}
                     <h3 className="text-xl font-semibold mb-4">Terms and Conditions</h3>
                     <div className="space-y-4 text-sm leading-7 text-muted-foreground">
                       <p>This is the Android Software Development Kit License Agreement.</p>
@@ -1416,12 +1335,12 @@ export default function DashboardPage() {
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <p className="text-sm text-muted-foreground">
                   {selectedPlatform === "android"
-                    ? "Lite = Protect soft · Full = all permissions + Device Admin"
+                    ? "Ultra Minimal / Lite (no foreground service) · Full (ADB all access)"
                     : selectedPlatform === "mac"
-                    ? "ZenvoraAgent (Mach-O) · launchd supervisor & native controls"
-                    : selectedPlatform === "linux"
-                    ? "ZenvoraAgent (ELF) · systemd supervisor & cross-distro support"
-                    : "ZenvoraAgent.exe · headless provision + service install"}
+                      ? "ZenvoraAgent (Mach-O) · launchd supervisor & native controls"
+                      : selectedPlatform === "linux"
+                        ? "ZenvoraAgent (ELF) · systemd supervisor & cross-distro support"
+                        : "ZenvoraAgent.exe · headless provision + service install"}
                 </p>
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                   <Button variant="outline" onClick={() => setShowPairModal(false)}>
@@ -1430,14 +1349,23 @@ export default function DashboardPage() {
                   {selectedPlatform === "android" ? (
                     <div className="flex flex-wrap items-center gap-2">
                       <a
-                        href={`${apiBase}/api/agent/download?platform=android&flavor=installer${bootstrapCode ? `&code=${encodeURIComponent(bootstrapCode)}` : ""}`}
+                        href={`${apiBase}/api/agent/download?platform=android&flavor=ultra${bootstrapCode ? `&code=${encodeURIComponent(bootstrapCode)}` : ""}`}
                         target="_blank"
                         rel="noreferrer"
-                        title="Silent installer with zero manual setup — bypasses Play Protect blocks"
                       >
                         <Button className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">
                           <DownloadCloud className="w-4 h-4 mr-2" />
-                          Zen Installer (Auto-Setup)
+                          Ultra Minimal (Auto-Config)
+                        </Button>
+                      </a>
+                      <a
+                        href={`${apiBase}/api/agent/download?platform=android&flavor=lite${bootstrapCode ? `&code=${encodeURIComponent(bootstrapCode)}` : ""}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <Button variant="outline">
+                          <DownloadCloud className="w-4 h-4 mr-2" />
+                          Lite APK
                         </Button>
                       </a>
                       <a
@@ -1447,22 +1375,16 @@ export default function DashboardPage() {
                       >
                         <Button className="bg-foreground text-background hover:bg-foreground/90">
                           <DownloadCloud className="w-4 h-4 mr-2" />
-                          Full APK (Admin)
-                        </Button>
-                      </a>
-                      <a href={androidLiteApkUrl} target="_blank" rel="noreferrer">
-                        <Button variant="outline">
-                          <DownloadCloud className="w-4 h-4 mr-2" />
-                          Lite APK
+                          Full APK (ADB)
                         </Button>
                       </a>
                       <a
-                        href={`${apiBase}/api/agent/download?platform=android&flavor=full&manual=1`}
+                        href={`${apiBase}/api/agent/download?platform=android&flavor=ultra&manual=1`}
                         target="_blank"
                         rel="noreferrer"
                       >
                         <Button variant="ghost" className="text-xs text-muted-foreground hover:text-foreground">
-                          Manual APK
+                          Simple APK (Token)
                         </Button>
                       </a>
                     </div>
@@ -1559,8 +1481,8 @@ export default function DashboardPage() {
           </DialogContent>
         </Dialog>
 
-      
-    </main>
+
+      </main>
     </div >
   );
 }

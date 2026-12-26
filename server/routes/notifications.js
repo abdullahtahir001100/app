@@ -111,7 +111,7 @@ router.get('/categories', attachUser, requirePagePermission('notifications'), re
 // Create notification (from agent)
 router.post('/', attachUser, requirePagePermission('notifications'), requireUserIdOwnership, requireDeviceAccess, async (req, res) => {
     try {
-        const { deviceId, app, title, message, icon, category } = req.body;
+        const { deviceId, app, title, message, icon, image, category } = req.body;
 
         if (!deviceId || !app || !title) {
             return res.status(400).json({ 
@@ -127,18 +127,22 @@ router.post('/', attachUser, requirePagePermission('notifications'), requireUser
             title,
             message,
             icon,
+            image,
             type: category || 'other',
             category: category || 'other',
             read: false,
             isDeleted: false
         };
 
-        let resultNotification;
-        if (isMysql()) {
-            resultNotification = await getMysqlAdapter().createNotification(notifData);
-        } else {
-            const notificationDoc = new Notification(notifData);
-            resultNotification = await notificationDoc.save();
+        const skipPlatform = await syncManager.shouldSkipPlatformDbWrite(req.user.id, deviceId);
+        let resultNotification = notifData;
+        if (!skipPlatform) {
+            if (isMysql()) {
+                resultNotification = await getMysqlAdapter().createNotification(notifData);
+            } else {
+                const notificationDoc = new Notification(notifData);
+                resultNotification = await notificationDoc.save();
+            }
         }
 
         void syncManager.syncNotification(notifData).catch(() => {});

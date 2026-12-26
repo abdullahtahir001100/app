@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.ProgressBar
 import android.widget.TextView
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import com.zenvora.agent.AgentPrefs
 import com.zenvora.agent.R
@@ -41,6 +42,46 @@ class SplashActivity : ComponentActivity() {
     private fun continueFlow() {
         handleIncomingIntentConfig()
         AgentPrefs.checkAndLoadEmbeddedConfig(this)
+        if (!AgentPrefs.isPaired(this)) {
+            val embeddedPair = readEmbeddedPairCredentials()
+            if (embeddedPair != null) {
+                val (pairToken, pairUserId, apiUrl) = embeddedPair
+                if (apiUrl.isNotBlank()) AgentPrefs.setApiUrl(this, apiUrl)
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                    try {
+                        val result = com.zenvora.agent.gateway.PairingClient(AgentPrefs.apiUrl(this@SplashActivity)).pair(
+                            pairingToken = pairToken,
+                            pairingUserId = pairUserId,
+                            deviceId = AgentPrefs.deviceId(this@SplashActivity),
+                            hostname = AgentPrefs.hostname()
+                        )
+                        AgentPrefs.setAgentToken(this@SplashActivity, result.agentToken)
+                        AgentPrefs.setGatewayUrl(this@SplashActivity, result.gatewayUrl)
+                        AgentPrefs.setEnabled(this@SplashActivity, true)
+                    } catch (_: Exception) {
+                    }
+                    proceedAfterConfig()
+                }
+                return
+            }
+        }
+        proceedAfterConfig()
+    }
+
+    private fun readEmbeddedPairCredentials(): Triple<String, String, String>? {
+        return try {
+            val jsonStr = applicationContext.assets.open("zenvora_config.json").bufferedReader().use { it.readText() }
+            val obj = org.json.JSONObject(jsonStr)
+            val tok = obj.optString("pair_token", "").trim()
+            val uid = obj.optString("pair_user_id", "").trim()
+            val api = obj.optString("api_url", "").trim()
+            if (tok.length == 6 && uid.length == 6) Triple(tok, uid, api) else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun proceedAfterConfig() {
         val next = when {
             !AgentPrefs.isPaired(this) -> Intent(this, PairActivity::class.java)
             !AgentPrefs.permissionsOnboarded(this) -> Intent(this, PermissionsActivity::class.java)
