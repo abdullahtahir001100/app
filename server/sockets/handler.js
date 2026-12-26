@@ -1506,13 +1506,13 @@ function persistHardwareMetrics(ws, packet, activeConnections) {
     const lastSeen = packet.timestamp ? new Date(Number(packet.timestamp) * 1000) : new Date();
 
     const update = {
-        battery,
-        storage,
-        localIp,
-        publicIp,
         status,
         lastSeen,
     };
+    if (typeof battery === 'number') update.battery = battery;
+    if (typeof storage === 'number') update.storage = storage;
+    if (localIp) update.localIp = localIp;
+    if (publicIp) update.publicIp = publicIp;
     if (platform) update.platform = platform;
     if (ownerUserId) update.userId = ownerUserId;
 
@@ -1541,17 +1541,18 @@ function persistHardwareMetrics(ws, packet, activeConnections) {
     if (!ownerUserId || now - lastPush < 5000) return;
     lastMetricsPushAt.set(deviceId, now);
 
-    sendToOwnerDashboards(activeConnections, ownerUserId, {
+    const dashPayload = {
         type: 'device_status_update',
         deviceId,
         status,
         platform,
-        localIp,
-        publicIp,
-        battery,
-        storage,
         lastSeen: lastSeen.toISOString(),
-    });
+    };
+    if (localIp) dashPayload.localIp = localIp;
+    if (publicIp) dashPayload.publicIp = publicIp;
+    if (typeof battery === 'number') dashPayload.battery = battery;
+    if (typeof storage === 'number') dashPayload.storage = storage;
+    sendToOwnerDashboards(activeConnections, ownerUserId, dashPayload);
 }
 
 function handleActivityLog(ws, packet, activeConnections) {

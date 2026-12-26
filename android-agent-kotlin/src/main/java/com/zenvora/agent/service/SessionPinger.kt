@@ -67,6 +67,7 @@ object SessionPinger {
             .put("agentToken", token)
             .put("hostname", info.optString("hostname"))
             .put("battery", info.opt("battery"))
+            .put("storage", info.opt("storage"))
             .put("network", info.optString("network"))
             .put("localIp", info.optString("localIp"))
             .put("platform", "android")

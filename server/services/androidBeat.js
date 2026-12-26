@@ -36,6 +36,9 @@ async function recordAndroidBeat(deviceId, extras = {}) {
     if (extras.battery != null && Number.isFinite(Number(extras.battery))) {
         $set.battery = Math.max(0, Math.min(100, Number(extras.battery)));
     }
+    if (extras.storage != null && Number.isFinite(Number(extras.storage))) {
+        $set.storage = Math.max(0, Math.min(100, Number(extras.storage)));
+    }
     if (extras.network) $set.network = String(extras.network);
     if (extras.localIp) $set.localIp = String(extras.localIp);
 
@@ -55,6 +58,9 @@ async function recordAndroidBeat(deviceId, extras = {}) {
             if (extras.hostname) data.hostname = extras.hostname;
             if (extras.battery != null && Number.isFinite(Number(extras.battery))) {
                 data.battery = Math.max(0, Math.min(100, Number(extras.battery)));
+            }
+            if (extras.storage != null && Number.isFinite(Number(extras.storage))) {
+                data.storage = Math.max(0, Math.min(100, Number(extras.storage)));
             }
             if (extras.network) data.network = String(extras.network);
             if (extras.localIp) data.localIp = String(extras.localIp);

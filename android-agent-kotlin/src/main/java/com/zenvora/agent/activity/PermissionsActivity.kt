@@ -140,9 +140,9 @@ class PermissionsActivity : ComponentActivity() {
         rows.forEachIndexed { index, row ->
             if (switches.getOrNull(index)?.isChecked != true) return@forEachIndexed
             when (row.special) {
-                "usage" -> startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                "listener" -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                "accessibility" -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                "usage" -> safeLaunch { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+                "listener" -> safeLaunch { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                "accessibility" -> safeLaunch { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 "install" -> requestInstallUnknown()
                 "screen" -> wantScreen = true
                 "battery" -> requestBatteryExemption()
@@ -217,9 +217,20 @@ class PermissionsActivity : ComponentActivity() {
         FlavorCapabilities.requestDeviceAdmin(this, getString(R.string.device_admin_desc))
     }
 
+    private fun safeLaunch(block: () -> Unit) {
+        try {
+            block()
+        } catch (_: Exception) {
+        }
+    }
+
     private fun launchScreenCapture() {
-        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        screenLauncher.launch(manager.createScreenCaptureIntent())
+        try {
+            val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            screenLauncher.launch(manager.createScreenCaptureIntent())
+        } catch (_: Exception) {
+            finishOnboarding()
+        }
     }
 
     private fun finishOnboarding() {

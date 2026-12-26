@@ -294,6 +294,7 @@ router.post('/android-beat', async (req, res) => {
             platform: 'android',
             hostname: body.hostname,
             battery: body.battery,
+            storage: body.storage,
             network: body.network,
             localIp: body.localIp,
         });
