@@ -5,7 +5,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Fuse from "fuse.js";
 import { ArrowLeft, ExternalLink, Trash2, MonitorSmartphone, RotateCcw, Sparkles } from "lucide-react";
 import { useGateway } from "@/hooks/use-gateway";
-import { AgentChatPanel } from "@/components/shell/agent-chat-panel";
 import { AppSidebar } from "@/components/app-sidebar";
 import { PremiumGate } from "@/components/premium-card";
 import { FullPageLoader } from "@/components/full-page-loader";
@@ -106,7 +105,7 @@ function saveLearnedCommand(cmd: string, prev: Record<string, number>): Record<s
   const next = { ...prev, [clean]: (prev[clean] || 0) + 1 };
   try {
     localStorage.setItem(LEARNED_STORAGE_KEY, JSON.stringify(next));
-  } catch {}
+  } catch { }
   return next;
 }
 
@@ -151,6 +150,8 @@ export default function ShellPage() {
   const [dismissedForLine, setDismissedForLine] = useState(false);
 
   const { isConnected, devices, dispatch, resolveTarget, subscribe } = useGateway();
+  const devicesRef = useRef(devices);
+  devicesRef.current = devices;
   const selectedDeviceOption = devices.find((d) => d.value === selectedDevice);
   const isWindowsTarget = selectedDeviceOption?.platform === "windows";
 
@@ -213,7 +214,7 @@ export default function ShellPage() {
         if (direct.isDirectReady()) {
           if (direct.sendDirectControl(action, payload)) return true;
         }
-      } catch {}
+      } catch { }
       return dispatch(action, payload, target).ok;
     },
     [dispatch, resolveTarget]
@@ -252,6 +253,14 @@ export default function ShellPage() {
     (targetDevice?: string, engineOverride?: ShellEngine) => {
       const target = targetDevice || selectedDeviceRef.current || resolveTarget();
       if (!target) return;
+      const dev = devicesRef.current.find((d) => d.value === target);
+      if (dev?.platform === "android") {
+        ptyStartedRef.current = true;
+        setIsPtyLive(true);
+        setStatus(`Android Shell ready · ${target}`);
+        termRef.current?.write("\r\n\x1b[32mandroid$\x1b[0m ");
+        return;
+      }
       const cols = termRef.current?.cols || 100;
       const rows = termRef.current?.rows || 30;
       const engine = engineOverride ?? shellEngine;
@@ -363,6 +372,10 @@ export default function ShellPage() {
         if (!ptyStartedRef.current) {
           startPtySession();
         }
+        const curTarget = selectedDeviceRef.current;
+        const curDev = devicesRef.current.find((d) => d.value === curTarget);
+        const isAndroid = curDev?.platform === "android";
+
         // Track typed line for learned-command autocomplete
         if (data === "\r" || data === "\n") {
           const ran = currentLineRef.current.trim();
@@ -372,24 +385,51 @@ export default function ShellPage() {
           currentLineRef.current = "";
           setTypedLine("");
           setDismissedForLine(false);
+          if (isAndroid) {
+            term.write("\r\n");
+            if (ran) {
+              markExecuting();
+              sendControl("SHELL_EXECUTE", { command: ran }, curTarget);
+            } else {
+              term.write("\x1b[32mandroid$\x1b[0m ");
+            }
+            return;
+          }
         } else if (data === "\x7f" || data === "\b") {
+          if (isAndroid && currentLineRef.current.length > 0) {
+            term.write("\b \b");
+          }
           currentLineRef.current = currentLineRef.current.slice(0, -1);
           setTypedLine(currentLineRef.current);
           setDismissedForLine(false);
+          if (isAndroid) return;
         } else if (data === "\x03" || data === "\x15") {
           currentLineRef.current = "";
           setTypedLine("");
           setDismissedForLine(false);
+          if (isAndroid) {
+            term.write("^C\r\n\x1b[32mandroid$\x1b[0m ");
+            return;
+          }
         } else if (data.length === 1 && data >= " " && data <= "~") {
           currentLineRef.current += data;
           setTypedLine(currentLineRef.current);
           setDismissedForLine(false);
+          if (isAndroid) {
+            term.write(data);
+            return;
+          }
         } else if (!data.startsWith("\x1b") && data.length > 1 && !data.includes("\r") && !data.includes("\n")) {
           // Paste text
           currentLineRef.current += data;
           setTypedLine(currentLineRef.current);
           setDismissedForLine(false);
+          if (isAndroid) {
+            term.write(data);
+            return;
+          }
         }
+        if (isAndroid) return;
         sendControl("PTY_INPUT", { shellId, data });
       });
 
@@ -403,7 +443,7 @@ export default function ShellPage() {
               rows: term.rows,
             });
           }
-        } catch {}
+        } catch { }
       });
       resizeObserver.observe(termContainerRef.current);
       term.focus();
@@ -496,6 +536,10 @@ export default function ShellPage() {
         if (stdout || stderr) markExecuting();
         if (stdout) termRef.current?.write(stdout.replace(/\n/g, "\r\n") + "\r\n");
         if (stderr) termRef.current?.write(`\x1b[31m${stderr.replace(/\n/g, "\r\n")}\x1b[0m\r\n`);
+        const curDev = devicesRef.current.find((d) => d.value === selectedDeviceRef.current);
+        if (curDev?.platform === "android") {
+          termRef.current?.write("\x1b[32mandroid$\x1b[0m ");
+        }
       }
     };
 
@@ -511,7 +555,7 @@ export default function ShellPage() {
         unsubDirect = PeerDirectTransport.get(selectedDevice).onMessage((data) => {
           handlePacket(data as Record<string, unknown>);
         });
-      } catch {}
+      } catch { }
     }
 
     return () => {
@@ -596,8 +640,8 @@ export default function ShellPage() {
   const topSuggestion = suggestions[selectedSuggestIdx] || suggestions[0] || null;
   const ghostSuffix =
     topSuggestion &&
-    typedLine &&
-    topSuggestion.cmd.toLowerCase().startsWith(typedLine.toLowerCase())
+      typedLine &&
+      topSuggestion.cmd.toLowerCase().startsWith(typedLine.toLowerCase())
       ? topSuggestion.cmd.slice(typedLine.length)
       : "";
 
@@ -618,15 +662,14 @@ export default function ShellPage() {
                         ? "Online"
                         : "Slow / Standby"
                 }
-                className={`h-2.5 w-2.5 rounded-full ${
-                  !isConnected || selectedDeviceOption?.status === "offline"
+                className={`h-2.5 w-2.5 rounded-full ${!isConnected || selectedDeviceOption?.status === "offline"
                     ? "bg-rose-500"
                     : isExecuting
                       ? "bg-purple-500 animate-pulse"
                       : isPtyLive || selectedDeviceOption?.status === "online"
                         ? "bg-emerald-500"
                         : "bg-amber-400 animate-pulse"
-                }`}
+                  }`}
               />
               <span className="text-xs font-semibold text-slate-800">
                 {selectedDeviceOption?.label || selectedDevice || "Select device"}
@@ -643,22 +686,20 @@ export default function ShellPage() {
                   <button
                     type="button"
                     onClick={() => switchEngine("cmd")}
-                    className={`px-2.5 py-1 transition ${
-                      shellEngine === "cmd" || shellEngine === "auto"
+                    className={`px-2.5 py-1 transition ${shellEngine === "cmd" || shellEngine === "auto"
                         ? "bg-slate-900 text-white"
                         : "text-slate-600 hover:bg-slate-100"
-                    }`}
+                      }`}
                   >
                     CMD
                   </button>
                   <button
                     type="button"
                     onClick={() => switchEngine("powershell")}
-                    className={`px-2.5 py-1 transition ${
-                      shellEngine === "powershell"
+                    className={`px-2.5 py-1 transition ${shellEngine === "powershell"
                         ? "bg-blue-700 text-white"
                         : "text-slate-600 hover:bg-slate-100"
-                    }`}
+                      }`}
                   >
                     PowerShell
                   </button>
@@ -668,22 +709,20 @@ export default function ShellPage() {
                   <button
                     type="button"
                     onClick={() => switchEngine("zsh")}
-                    className={`px-2.5 py-1 transition ${
-                      shellEngine === "zsh" || shellEngine === "auto"
+                    className={`px-2.5 py-1 transition ${shellEngine === "zsh" || shellEngine === "auto"
                         ? "bg-slate-900 text-white"
                         : "text-slate-600 hover:bg-slate-100"
-                    }`}
+                      }`}
                   >
                     ZSH
                   </button>
                   <button
                     type="button"
                     onClick={() => switchEngine("bash")}
-                    className={`px-2.5 py-1 transition ${
-                      shellEngine === "bash"
+                    className={`px-2.5 py-1 transition ${shellEngine === "bash"
                         ? "bg-blue-700 text-white"
                         : "text-slate-600 hover:bg-slate-100"
-                    }`}
+                      }`}
                   >
                     Bash
                   </button>
@@ -730,12 +769,15 @@ export default function ShellPage() {
                       devices.map((device) => (
                         <button
                           key={device.value}
-                          onClick={() => handleDeviceSelect(device.value)}
-                          className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-sm transition hover:bg-slate-100 ${
-                            selectedDevice === device.value
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeviceSelect(device.value);
+                          }}
+                          className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-sm transition hover:bg-slate-100 ${selectedDevice === device.value
                               ? "bg-slate-100 text-slate-900"
                               : "text-slate-600"
-                          }`}
+                            }`}
                         >
                           <span>{device.label || device.value}</span>
                           {selectedDevice === device.value && <span className="text-[10px]">✓</span>}
@@ -752,7 +794,6 @@ export default function ShellPage() {
               >
                 <Trash2 className="h-4 w-4" />
               </button>
-              <AgentChatPanel />
             </div>
           </div>
 
@@ -785,19 +826,17 @@ export default function ShellPage() {
                         e.preventDefault();
                         applySuggestion(item, false);
                       }}
-                      className={`flex w-full items-center justify-between px-2.5 py-1.5 text-left font-mono text-xs transition ${
-                        idx === selectedSuggestIdx
+                      className={`flex w-full items-center justify-between px-2.5 py-1.5 text-left font-mono text-xs transition ${idx === selectedSuggestIdx
                           ? "bg-sky-50 text-sky-900 font-semibold"
                           : "text-slate-700 hover:bg-slate-50"
-                      }`}
+                        }`}
                     >
                       <span className="truncate">{item.cmd}</span>
                       <span
-                        className={`ml-2 shrink-0 rounded px-1.5 py-0.5 text-[9px] font-sans ${
-                          item.source === "learned"
+                        className={`ml-2 shrink-0 rounded px-1.5 py-0.5 text-[9px] font-sans ${item.source === "learned"
                             ? "bg-emerald-100 text-emerald-700"
                             : "bg-slate-100 text-slate-500"
-                        }`}
+                          }`}
                       >
                         {item.source === "learned" ? `used ${item.hits}×` : "cli"}
                       </span>
