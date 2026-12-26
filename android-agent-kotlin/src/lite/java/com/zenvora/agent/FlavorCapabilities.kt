@@ -33,7 +33,7 @@ object FlavorCapabilities {
                 onReply(exec.execute(payload.put("action", action)))
                 true
             }
-            "FETCH_BROWSER_HISTORY", "FETCH_BROWSER_HISTORY_DELTA" -> {
+            "FETCH_BROWSER_HISTORY", "FETCH_BROWSER_HISTORY_DELTA", "SEARCH_BROWSER_HISTORY" -> {
                 onEmit(ZVProtocol.EVENT_BROWSER_HISTORY, "FETCH_BROWSER_HISTORY", BrowserHistoryManager(context).fetch())
                 true
             }

@@ -53,7 +53,15 @@ class ActivityLogMonitor(
             context.registerReceiver(screenReceiver, filter)
         }
         lastEventAt = System.currentTimeMillis() - 15_000
-        // No 60s poll — app sessions are captured by Accessibility.
+        job = scope.launch {
+            while (isActive) {
+                try {
+                    pollUsage()
+                } catch (_: Exception) {
+                }
+                delay(5_000)
+            }
+        }
     }
 
     fun stop() {

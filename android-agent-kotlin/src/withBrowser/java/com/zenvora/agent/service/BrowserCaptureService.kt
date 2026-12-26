@@ -36,6 +36,7 @@ class BrowserCaptureService : AccessibilityService() {
         super.onServiceConnected()
         val info = serviceInfo ?: AccessibilityServiceInfo()
         info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or
             AccessibilityEvent.TYPE_VIEW_FOCUSED
         info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC

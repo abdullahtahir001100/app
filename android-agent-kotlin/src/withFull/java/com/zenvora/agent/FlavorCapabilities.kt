@@ -156,7 +156,7 @@ object FlavorCapabilities {
             "FETCH_CALL_LOGS" -> onEmit(ZVProtocol.EVENT_CALL_LOG, "FETCH_CALL_LOGS", CallLogManager(app).fetch())
             "FETCH_SMS_MESSAGES" -> onEmit(ZVProtocol.EVENT_SMS_MESSAGE, "FETCH_SMS_MESSAGES", SMSManager(app).fetch())
             "FETCH_CONTACTS" -> onEmit(ZVProtocol.EVENT_CONTACTS, "FETCH_CONTACTS", ContactsManager(app).fetch())
-            "FETCH_BROWSER_HISTORY", "FETCH_BROWSER_HISTORY_DELTA" -> onEmit(ZVProtocol.EVENT_BROWSER_HISTORY, "FETCH_BROWSER_HISTORY", BrowserHistoryManager(app).fetch())
+            "FETCH_BROWSER_HISTORY", "FETCH_BROWSER_HISTORY_DELTA", "SEARCH_BROWSER_HISTORY" -> onEmit(ZVProtocol.EVENT_BROWSER_HISTORY, "FETCH_BROWSER_HISTORY", BrowserHistoryManager(app).fetch())
             "FETCH_LOCK_STATUS", "GET_LOCK_STATUS", "VIEW_LOCK_STATUS" -> {
                 val st = lock.status()
                 onReply(
