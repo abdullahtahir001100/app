@@ -93,17 +93,17 @@ class ScreenCaptureManager(private val context: Context) {
             override fun run() {
                 if (!isCapturing) return
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastPushAt >= 750L) {
+                if (now - lastPushAt >= 200L) {
                     lastJpeg?.let {
                         lastPushAt = now
                         onFrame?.invoke(it)
                     }
                 }
-                h.postDelayed(this, 750L)
+                h.postDelayed(this, 200L)
             }
         }
         keepaliveRunnable = r
-        h.postDelayed(r, 750L)
+        h.postDelayed(r, 200L)
     }
 
     fun applyStreamSettings(payload: org.json.JSONObject) {
@@ -263,7 +263,7 @@ class ScreenCaptureManager(private val context: Context) {
                 bmp = Bitmap.createBitmap(bitmapWidth, image.height, Bitmap.Config.ARGB_8888)
                 reusableBitmap = bmp
             }
-            bmp.copyPixelsFromBuffer(buffer)
+            bmp.copyPixelsFromBuffer(buffer.rewind())
             val jpeg = if (bitmapWidth != image.width) {
                 var cropped = reusableCroppedBitmap
                 if (cropped == null || cropped.isRecycled || cropped.width != image.width || cropped.height != image.height) {
