@@ -316,9 +316,6 @@ async function syncSystemNotifications(deviceId, entries, userId = null) {
                         app: String(entry.app || "System"),
                         title: String(entry.title || "Notification"),
                         message: String(entry.message || ""),
-                        icon: String(entry.icon || ""),
-                        image: String(entry.image || entry.picture || ""),
-                        category: String(entry.category || "other"),
                         read: false,
                         isDeleted: false,
                         createdAt: new Date()
