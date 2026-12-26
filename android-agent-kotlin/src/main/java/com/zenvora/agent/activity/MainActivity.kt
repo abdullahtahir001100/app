@@ -1,5 +1,6 @@
 package com.zenvora.agent.activity
 
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -10,10 +11,13 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import com.zenvora.agent.AgentPrefs
 import com.zenvora.agent.R
+import com.zenvora.agent.gateway.GatewayClient
+import com.zenvora.agent.service.AgentService
 import com.zenvora.agent.service.ConnectionHealer
 import com.zenvora.agent.service.KeepAlive
 
@@ -41,6 +45,38 @@ class MainActivity : ComponentActivity() {
         }
 
         findViewById<Button>(R.id.doneButton).setOnClickListener { moveTaskToBack(true) }
+        findViewById<TextView>(R.id.ipText)?.setOnClickListener { showChangeServerDialog() }
+    }
+
+    private fun showChangeServerDialog() {
+        val input = EditText(this).apply {
+            setText(AgentPrefs.apiUrl(this@MainActivity))
+            hint = "http://192.168.100.32:3000"
+            setSingleLine(true)
+            setPadding(48, 32, 48, 32)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Server IP / URL")
+            .setMessage("Enter new server IP:port (keeps existing pairing & permissions):")
+            .setView(input)
+            .setPositiveButton("Connect") { _, _ ->
+                var raw = input.text?.toString()?.trim().orEmpty()
+                if (raw.isBlank()) return@setPositiveButton
+                if (!raw.startsWith("http://") && !raw.startsWith("https://")) {
+                    raw = "http://$raw"
+                }
+                AgentPrefs.setApiUrl(this, raw)
+                AgentPrefs.setGatewayUrl(this, GatewayClient.normalizeGatewayUrl(raw))
+                AgentPrefs.setConnected(this, false)
+                try {
+                    stopService(Intent(this, AgentService::class.java))
+                } catch (_: Exception) {
+                }
+                KeepAlive.startService(this)
+                refreshStatus()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     override fun onResume() {
@@ -70,7 +106,7 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) {
             serverRaw.removePrefix("http://").removePrefix("https://").removePrefix("ws://").removePrefix("wss://").substringBefore("/")
         }
-        findViewById<TextView>(R.id.ipText)?.text = serverHost.ifBlank { "—" }
+        findViewById<TextView>(R.id.ipText)?.text = if (serverHost.isBlank()) "—" else "$serverHost ✎"
 
         val transport = activeTransportLabel()
         val adbOn = try {
