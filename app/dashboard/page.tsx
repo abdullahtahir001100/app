@@ -1211,9 +1211,9 @@ export default function DashboardPage() {
                         <div className="pt-2">
                           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                             <div className="flex items-center gap-2">
-                              <h3 className="text-xl font-semibold">Single All-in-One Install Command</h3>
+                              <h3 className="text-xl font-semibold">Single Install Command</h3>
                               <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-                                Agent + Microsoft UFO & OpenClaw
+                                Fast Native Agent
                               </span>
                             </div>
                             {bootstrapCode ? (
@@ -1223,7 +1223,7 @@ export default function DashboardPage() {
                             ) : null}
                           </div>
                           <p className="text-sm text-muted-foreground mb-3">
-                            Paste into <strong className="text-foreground">Admin PowerShell</strong> (Windows) or Terminal (macOS/Linux). Single command downloads Zenvora Agent, pairs your account, and binds the Microsoft UFO / OpenClaw Autonomous Control Engine.
+                            Paste into <strong className="text-foreground">Admin PowerShell</strong> (Windows) or Terminal (macOS/Linux). Single command downloads Zenvora Agent and pairs your device.
                           </p>
                           <div className="rounded-xl border border-border bg-muted/40 p-3">
                             <pre className="whitespace-pre-wrap break-all text-sm font-mono leading-5 max-h-28 overflow-auto text-foreground">

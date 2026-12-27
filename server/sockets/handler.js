@@ -880,6 +880,27 @@ async function handleSocketMessage(ws, message) {
             ws.registeredAt = Date.now();
             ws.lastAliveAt = Date.now();
 
+            if (connectionKey.startsWith('agent:') && globalThis.__zenvoraOfflineQueue instanceof Map) {
+                const queued = globalThis.__zenvoraOfflineQueue.get(deviceOrPanelId);
+                if (Array.isArray(queued) && queued.length > 0) {
+                    globalThis.__zenvoraOfflineQueue.delete(deviceOrPanelId);
+                    setTimeout(() => {
+                        for (const item of queued) {
+                            try {
+                                if (ws.readyState === 1) {
+                                    ws.send(JSON.stringify({
+                                        type: 'dispatch_control',
+                                        targetDeviceId: deviceOrPanelId,
+                                        action: item.action,
+                                        payload: item.payload || {},
+                                    }));
+                                }
+                            } catch (_) {}
+                        }
+                    }, 350);
+                }
+            }
+
             if (previousAgent && previousAgent !== ws) {
                 previousAgent.superseded = true;
                 previousAgent.connectionKey = null;

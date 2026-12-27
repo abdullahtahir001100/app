@@ -9,6 +9,7 @@ pub mod integrations;
 pub mod live_logs;
 pub mod logs;
 pub mod mcp;
+pub mod mcp_advanced;
 pub mod media;
 pub mod network;
 pub mod notifications;

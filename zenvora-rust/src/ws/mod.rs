@@ -276,6 +276,36 @@ async fn handle_socket(
                                 },
                             );
                             registry::update_redis_presence(&state, &device_id, uid, &hostname, &platform, true, None).await;
+
+                            // Auto-flush offline command queue from Redis
+                            let st_q = state.clone();
+                            let dev_q = device_id.clone();
+                            let tx_q = tx.clone();
+                            tokio::spawn(async move {
+                                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                                let q_key = format!("zenvora:cmd_queue:{}", dev_q);
+                                if let Ok(mut conn) = st_q.redis.get().await {
+                                    let items: Vec<String> = deadpool_redis::redis::cmd("LRANGE")
+                                        .arg(&q_key)
+                                        .arg(0)
+                                        .arg(-1)
+                                        .query_async(&mut conn)
+                                        .await
+                                        .unwrap_or_default();
+                                    if !items.is_empty() {
+                                        let _: Result<(), _> = deadpool_redis::redis::cmd("DEL")
+                                            .arg(&q_key)
+                                            .query_async(&mut conn)
+                                            .await;
+                                        for raw in items {
+                                            if let Ok(mut pkt) = serde_json::from_str::<Value>(&raw) {
+                                                pkt["targetDeviceId"] = json!(dev_q);
+                                                let _ = tx_q.try_send(Message::Text(pkt.to_string()));
+                                            }
+                                        }
+                                    }
+                                }
+                            });
                         }
                         authed_agent = Some((device_id.clone(), uid, hostname.clone(), platform.clone()));
 

@@ -1044,14 +1044,10 @@ router.post('/heal', express.json({ limit: '2mb' }), requireUserFast, async (req
             return res.status(200).json({
                 success: true,
                 mode: 'direct',
-                reply: `Running on agent via OpenClaw: ${command}`,
+                reply: `Running on agent: ${command}`,
                 actions: [{
-                    action: 'OPENCLAW_EXECUTE',
-                    payload: {
-                        taskId: `openclaw-heal-${Date.now()}`,
-                        script: command,
-                        steps: [{ step_index: 1, action_type: 'turbo_script', params: { script: command }, description: `Execute heal command: ${command}` }]
-                    }
+                    action: 'SHELL_EXEC',
+                    payload: { command }
                 }],
             });
         }

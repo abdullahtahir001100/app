@@ -35,6 +35,7 @@ const {
 } = require('./mcpGatewayBridge');
 const { recordDeviceMedia, recordDeviceAudio } = require('./mcpMediaRecorder');
 const mcpAutomation = require('./mcpAutomationService');
+const { registerAdvancedMcpTools } = require('./mcpAdvancedTools');
 
 const WORKSPACE_ROOT = path.resolve(__dirname, '../..');
 
@@ -262,7 +263,7 @@ function createZenvoraMcpServer(authCtx) {
 
     server.tool(
         'send_agent_command',
-        'Dispatch any Zenvora agent action (e.g. SET_VOLUME, SET_BRIGHTNESS, HEAL_DEEP_DIAGNOSE, OPENCLAW_INSPECT_UI) to an online device.',
+        'Dispatch any Zenvora agent action (e.g. SET_VOLUME, SET_BRIGHTNESS, HEAL_DEEP_DIAGNOSE, GET_UI_TREE) to an online device.',
         {
             deviceId: z.string().min(1),
             action: z.string().min(1),
@@ -337,7 +338,7 @@ function createZenvoraMcpServer(authCtx) {
 
     server.tool(
         'get_ui_elements',
-        'Inspect the live on-screen UI tree (buttons, search bars, chat rows, text inputs with exact x/y coordinates and text) on Android (via Accessibility) or Desktop (OPENCLAW_INSPECT_UI). Use this to see what is on screen and click/type directly without any LLM API key.',
+        'Inspect the live on-screen UI tree (buttons, search bars, chat rows, text inputs with exact x/y coordinates and text) on Android (via Accessibility) or Desktop (GET_UI_TREE). Use this to see what is on screen and click/type directly without any LLM API key.',
         {
             deviceId: z.string().min(1),
         },
@@ -345,8 +346,7 @@ function createZenvoraMcpServer(authCtx) {
             withTool(authCtx, 'get_ui_elements', deviceId, { deviceId }, async () => {
                 assertMcpPage(authCtx, 'screen', 'control:device');
                 const dev = await assertDeviceOwnership(authCtx, deviceId);
-                const action = dev?.platform === 'android' ? 'GET_UI_TREE' : 'OPENCLAW_INSPECT_UI';
-                const ack = await dispatchAndWait(deviceId, action, {}, null, 12000);
+                const ack = await dispatchAndWait(deviceId, 'GET_UI_TREE', {}, null, 12000);
                 return okJson({ deviceId, platform: dev?.platform, ...ack });
             })
     );
@@ -371,37 +371,350 @@ function createZenvoraMcpServer(authCtx) {
             durationMs: z.number().int().min(50).max(2000).optional(),
             direction: z.enum(['up', 'down']).optional(),
             key: z.string().optional(),
+            returnScreenshot: z.boolean().optional(),
+            returnUiTree: z.boolean().optional(),
         },
         async (args) =>
             withTool(authCtx, 'gui_interact', args.deviceId, args, async () => {
                 assertMcpPage(authCtx, 'screen', 'control:device');
                 const dev = await assertDeviceOwnership(authCtx, args.deviceId);
+                let resultPayload;
                 if (dev?.platform === 'android') {
                     const ack = await dispatchAndWait(args.deviceId, 'GUI_INTERACT', args, null, 12000);
-                    return okJson({ deviceId: args.deviceId, platform: 'android', ...ack });
-                }
-                // Desktop fallback via REMOTE_MOUSE_* / REMOTE_KEY_*
-                if (args.op === 'tap' || args.op === 'click') {
+                    resultPayload = { deviceId: args.deviceId, platform: 'android', ...ack };
+                } else if (args.op === 'tap' || args.op === 'click') {
                     const btn = args.button || 'left';
                     await dispatchAndWait(args.deviceId, 'REMOTE_MOUSE_DOWN', { x: args.x || 0, y: args.y || 0, button: btn }, null, 8000);
                     const ack = await dispatchAndWait(args.deviceId, 'REMOTE_MOUSE_UP', { x: args.x || 0, y: args.y || 0, button: btn }, null, 8000);
-                    return okJson({ deviceId: args.deviceId, op: args.op, ack });
-                }
-                if (args.op === 'scroll') {
+                    resultPayload = { deviceId: args.deviceId, op: args.op, ack };
+                } else if (args.op === 'scroll') {
                     const delta = args.direction === 'up' ? 300 : -300;
                     const ack = await dispatchAndWait(args.deviceId, 'REMOTE_MOUSE_WHEEL', { delta }, null, 8000);
-                    return okJson({ deviceId: args.deviceId, op: 'scroll', ack });
-                }
-                if (args.op === 'type' && args.text) {
+                    resultPayload = { deviceId: args.deviceId, op: 'scroll', ack };
+                } else if (args.op === 'type' && args.text) {
                     const ack = await dispatchAndWait(args.deviceId, 'REMOTE_KEY_DOWN', { text: args.text }, null, 8000);
-                    return okJson({ deviceId: args.deviceId, op: 'type', ack });
-                }
-                if (args.op === 'key' && args.key) {
+                    resultPayload = { deviceId: args.deviceId, op: 'type', ack };
+                } else if (args.op === 'key' && args.key) {
                     const ack = await dispatchAndWait(args.deviceId, 'REMOTE_KEY_DOWN', { code: args.key }, null, 8000);
-                    return okJson({ deviceId: args.deviceId, op: 'key', ack });
+                    resultPayload = { deviceId: args.deviceId, op: 'key', ack };
+                } else {
+                    const ack = await dispatchAndWait(args.deviceId, 'GUI_INTERACT', args, null, 12000);
+                    resultPayload = { deviceId: args.deviceId, ack };
                 }
-                const ack = await dispatchAndWait(args.deviceId, 'GUI_INTERACT', args, null, 12000);
-                return okJson({ deviceId: args.deviceId, ack });
+                if (args.returnScreenshot) {
+                    await new Promise((r) => setTimeout(r, 250));
+                    const shot = await captureScreenshotOnDevice(args.deviceId, 10000);
+                    return {
+                        content: [
+                            { type: 'image', data: shot.base64, mimeType: shot.mimeType },
+                            { type: 'text', text: JSON.stringify(resultPayload, null, 2) },
+                        ],
+                    };
+                }
+                if (args.returnUiTree) {
+                    await new Promise((r) => setTimeout(r, 200));
+                    const tree = await dispatchAndWait(args.deviceId, 'GET_UI_TREE', {}, null, 8000);
+                    return okJson({ ...resultPayload, uiTree: tree });
+                }
+                return okJson(resultPayload);
+            })
+    );
+
+    server.tool(
+        'batch_gui_actions',
+        'Execute a multi-step sequence of GUI actions (tap, click, type, key, scroll, wait) in a single MCP call, optionally returning a final screenshot.',
+        {
+            deviceId: z.string().min(1),
+            actions: z.array(z.record(z.any())).min(1),
+            delayMs: z.number().int().min(0).max(2000).optional(),
+            returnScreenshot: z.boolean().optional(),
+        },
+        async ({ deviceId, actions, delayMs = 120, returnScreenshot = false }) =>
+            withTool(authCtx, 'batch_gui_actions', deviceId, { actions, delayMs, returnScreenshot }, async () => {
+                assertMcpPage(authCtx, 'screen', 'control:device');
+                const dev = await assertDeviceOwnership(authCtx, deviceId);
+                let executed = 0;
+                for (const step of actions) {
+                    const mode = String(step.mode || step.op || '').toLowerCase();
+                    if (mode === 'wait') {
+                        await new Promise((r) => setTimeout(r, Math.min(Number(step.ms || 300), 5000)));
+                        executed++;
+                        continue;
+                    }
+                    if (dev?.platform === 'android') {
+                        await dispatchAndWait(deviceId, 'GUI_INTERACT', { ...step, op: mode }, null, 8000);
+                    } else if (mode === 'type' && step.text) {
+                        await dispatchAndWait(deviceId, 'REMOTE_KEY_DOWN', { text: step.text }, null, 6000);
+                    } else if ((mode === 'key' || mode === 'press_key') && step.key) {
+                        await dispatchAndWait(deviceId, 'REMOTE_KEY_DOWN', { code: step.key }, null, 6000);
+                    } else if (mode === 'scroll') {
+                        await dispatchAndWait(deviceId, 'REMOTE_MOUSE_WHEEL', { delta: step.dy || -300 }, null, 6000);
+                    } else {
+                        const btn = mode === 'right_click' ? 'right' : (step.button || 'left');
+                        await dispatchAndWait(deviceId, 'REMOTE_MOUSE_DOWN', { x: step.x || 0, y: step.y || 0, button: btn }, null, 6000);
+                        await dispatchAndWait(deviceId, 'REMOTE_MOUSE_UP', { x: step.x || 0, y: step.y || 0, button: btn }, null, 6000);
+                    }
+                    executed++;
+                    if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+                }
+                if (returnScreenshot) {
+                    const shot = await captureScreenshotOnDevice(deviceId, 10000);
+                    return {
+                        content: [
+                            { type: 'image', data: shot.base64, mimeType: shot.mimeType },
+                            { type: 'text', text: JSON.stringify({ deviceId, executed, total: actions.length }) },
+                        ],
+                    };
+                }
+                return okJson({ deviceId, executed, total: actions.length });
+            })
+    );
+
+    server.tool(
+        'open_url',
+        'Open a URL in the default browser on the remote machine.',
+        { deviceId: z.string().min(1), url: z.string().min(1) },
+        async ({ deviceId, url }) =>
+            withTool(authCtx, 'open_url', deviceId, { url }, async () => {
+                assertMcpPage(authCtx, 'devices', 'control:device');
+                const dev = await assertDeviceOwnership(authCtx, deviceId);
+                if (dev?.platform === 'android') {
+                    const ack = await dispatchAndWait(deviceId, 'OPEN_URL', { url }, null, 10000);
+                    return okJson({ deviceId, url, ...ack });
+                }
+                const cmd = dev?.platform?.startsWith('win')
+                    ? `powershell -Command "Start-Process '${url.replace(/'/g, "''")}'"`
+                    : dev?.platform === 'darwin' || dev?.platform === 'macos'
+                      ? `open '${url.replace(/'/g, "'\"'\"'")}'`
+                      : `xdg-open '${url.replace(/'/g, "'\"'\"'")}' >/dev/null 2>&1 &`;
+                const res = await runShellCommandOnDevice(deviceId, cmd, 10000);
+                return okJson({ deviceId, url, ...res });
+            })
+    );
+
+    server.tool(
+        'get_clipboard',
+        'Read current clipboard text from the remote machine.',
+        { deviceId: z.string().min(1) },
+        async ({ deviceId }) =>
+            withTool(authCtx, 'get_clipboard', deviceId, {}, async () => {
+                assertMcpPage(authCtx, 'devices', 'control:device');
+                const dev = await assertDeviceOwnership(authCtx, deviceId);
+                if (dev?.platform === 'android') {
+                    return okJson(await dispatchAndWait(deviceId, 'GET_CLIPBOARD', {}, null, 8000));
+                }
+                const cmd = dev?.platform?.startsWith('win')
+                    ? 'powershell -Command "Get-Clipboard"'
+                    : dev?.platform === 'darwin' || dev?.platform === 'macos'
+                      ? 'pbpaste'
+                      : 'xclip -o -selection clipboard 2>/dev/null || xsel -ob 2>/dev/null';
+                return okJson(await runShellCommandOnDevice(deviceId, cmd, 8000));
+            })
+    );
+
+    server.tool(
+        'set_clipboard',
+        'Set clipboard text on the remote machine.',
+        { deviceId: z.string().min(1), text: z.string() },
+        async ({ deviceId, text }) =>
+            withTool(authCtx, 'set_clipboard', deviceId, { text }, async () => {
+                assertMcpPage(authCtx, 'devices', 'control:device');
+                const dev = await assertDeviceOwnership(authCtx, deviceId);
+                if (dev?.platform === 'android') {
+                    return okJson(await dispatchAndWait(deviceId, 'SET_CLIPBOARD', { text }, null, 8000));
+                }
+                const cmd = dev?.platform?.startsWith('win')
+                    ? `powershell -Command "Set-Clipboard -Value '${text.replace(/'/g, "''")}'"`
+                    : dev?.platform === 'darwin' || dev?.platform === 'macos'
+                      ? `printf '%s' '${text.replace(/'/g, "'\"'\"'")}' | pbcopy`
+                      : `printf '%s' '${text.replace(/'/g, "'\"'\"'")}' | (xclip -i -selection clipboard 2>/dev/null || xsel -ib 2>/dev/null)`;
+                return okJson(await runShellCommandOnDevice(deviceId, cmd, 8000));
+            })
+    );
+
+    server.tool(
+        'get_system_metrics',
+        'Get live CPU, memory, disk usage, and OS uptime from the remote machine.',
+        { deviceId: z.string().min(1) },
+        async ({ deviceId }) =>
+            withTool(authCtx, 'get_system_metrics', deviceId, {}, async () => {
+                assertMcpPage(authCtx, 'devices', 'read:devices');
+                const dev = await assertDeviceOwnership(authCtx, deviceId);
+                const cmd = dev?.platform?.startsWith('win')
+                    ? 'powershell -Command "Get-CimInstance Win32_OperatingSystem | Select-Object CSName,FreePhysicalMemory,TotalVisibleMemorySize,LastBootUpTime; Get-PSDrive -PSProvider FileSystem | Select-Object Name,Used,Free"'
+                    : dev?.platform === 'darwin' || dev?.platform === 'macos'
+                      ? 'hostname; uptime; vm_stat | head -n 8; df -h /'
+                      : 'hostname; uptime; free -h; df -h /';
+                return okJson(await runShellCommandOnDevice(deviceId, cmd, 10000));
+            })
+    );
+
+    server.tool(
+        'list_processes',
+        'List running processes on the remote machine.',
+        { deviceId: z.string().min(1), filter: z.string().optional() },
+        async ({ deviceId, filter = '' }) =>
+            withTool(authCtx, 'list_processes', deviceId, { filter }, async () => {
+                assertMcpPage(authCtx, 'devices', 'read:devices');
+                const dev = await assertDeviceOwnership(authCtx, deviceId);
+                const clean = String(filter || '').replace(/'/g, '');
+                const cmd = dev?.platform?.startsWith('win')
+                    ? clean
+                        ? `powershell -Command "Get-Process | Where-Object { $_.ProcessName -like '*${clean}*' } | Select-Object -First 40 Id,ProcessName,CPU,WS"`
+                        : 'powershell -Command "Get-Process | Sort-Object CPU -Descending | Select-Object -First 40 Id,ProcessName,CPU,WS"'
+                    : clean
+                      ? `ps aux | grep -i '${clean}' | grep -v grep | head -n 40`
+                      : 'ps aux | head -n 45';
+                return okJson(await runShellCommandOnDevice(deviceId, cmd, 10000));
+            })
+    );
+
+    server.tool(
+        'kill_process',
+        'Terminate a process by PID or name on the remote machine.',
+        { deviceId: z.string().min(1), pid: z.number().int().optional(), name: z.string().optional(), confirm: z.boolean().optional() },
+        async ({ deviceId, pid, name, confirm = true }) =>
+            withTool(authCtx, 'kill_process', deviceId, { pid, name }, async () => {
+                assertMcpPage(authCtx, 'devices', 'control:device');
+                assertDestructiveAllowed(authCtx, confirm, 'kill_process');
+                const dev = await assertDeviceOwnership(authCtx, deviceId);
+                const cmd = dev?.platform?.startsWith('win')
+                    ? pid
+                        ? `powershell -Command "Stop-Process -Id ${pid} -Force"`
+                        : `powershell -Command "Stop-Process -Name '${String(name || '').replace(/'/g, '')}' -Force"`
+                    : pid
+                      ? `kill -9 ${pid}`
+                      : `pkill -9 -f '${String(name || '').replace(/'/g, '')}'`;
+                return okJson(await runShellCommandOnDevice(deviceId, cmd, 10000));
+            })
+    );
+
+    server.tool(
+        'list_windows',
+        'List open GUI windows and active foreground applications on the remote machine.',
+        { deviceId: z.string().min(1) },
+        async ({ deviceId }) =>
+            withTool(authCtx, 'list_windows', deviceId, {}, async () => {
+                assertMcpPage(authCtx, 'screen', 'read:devices');
+                const dev = await assertDeviceOwnership(authCtx, deviceId);
+                const cmd = dev?.platform?.startsWith('win')
+                    ? 'powershell -Command "Get-Process | Where-Object { $_.MainWindowTitle -ne \'\' } | Select-Object Id,ProcessName,MainWindowTitle"'
+                    : dev?.platform === 'darwin' || dev?.platform === 'macos'
+                      ? 'osascript -e \'tell application "System Events" to get {name, title of every window} of (every process whose visible is true)\''
+                      : "wmctrl -l 2>/dev/null || xdotool search --onlyvisible --name '.' getwindowname %@ 2>/dev/null | head -n 40";
+                return okJson(await runShellCommandOnDevice(deviceId, cmd, 10000));
+            })
+    );
+
+    server.tool(
+        'focus_window',
+        'Bring a specific application or window title to the foreground on the remote machine.',
+        { deviceId: z.string().min(1), appName: z.string().optional(), title: z.string().optional() },
+        async ({ deviceId, appName = '', title = '' }) =>
+            withTool(authCtx, 'focus_window', deviceId, { appName, title }, async () => {
+                assertMcpPage(authCtx, 'screen', 'control:device');
+                const dev = await assertDeviceOwnership(authCtx, deviceId);
+                const safe = String(appName || title || '').replace(/['"]/g, '').trim();
+                const cmd = dev?.platform?.startsWith('win')
+                    ? `powershell -Command "$ws = New-Object -ComObject WScript.Shell; $ws.AppActivate('${safe}')"`
+                    : dev?.platform === 'darwin' || dev?.platform === 'macos'
+                      ? `osascript -e 'tell application "${safe}" to activate'`
+                      : `wmctrl -a '${safe}' 2>/dev/null || xdotool search --name '${safe}' windowactivate 2>/dev/null`;
+                return okJson(await runShellCommandOnDevice(deviceId, cmd, 10000));
+            })
+    );
+
+    server.tool(
+        'wait_for_ui_text',
+        'Poll the live UI tree every 400ms until specific text appears on screen or timeout is reached.',
+        {
+            deviceId: z.string().min(1),
+            text: z.string().min(1),
+            timeoutMs: z.number().int().min(500).max(30000).optional(),
+        },
+        async ({ deviceId, text, timeoutMs = 10000 }) =>
+            withTool(authCtx, 'wait_for_ui_text', deviceId, { text, timeoutMs }, async () => {
+                assertMcpPage(authCtx, 'screen', 'control:device');
+                await assertDeviceOwnership(authCtx, deviceId);
+                const needle = text.toLowerCase();
+                const start = Date.now();
+                while (Date.now() - start < timeoutMs) {
+                    const tree = await dispatchAndWait(deviceId, 'GET_UI_TREE', {}, null, 3000).catch(() => null);
+                    if (tree && JSON.stringify(tree).toLowerCase().includes(needle)) {
+                        return okJson({ found: true, elapsedMs: Date.now() - start, result: tree });
+                    }
+                    await new Promise((r) => setTimeout(r, 400));
+                }
+                return okJson({ found: false, timedOut: true, elapsedMs: Date.now() - start });
+            })
+    );
+
+    server.tool(
+        'download_url_to_device',
+        'Download a file from any HTTP/HTTPS URL directly onto the remote machine.',
+        { deviceId: z.string().min(1), url: z.string().min(1), destPath: z.string().min(1), confirm: z.boolean().optional() },
+        async ({ deviceId, url, destPath, confirm = true }) =>
+            withTool(authCtx, 'download_url_to_device', deviceId, { url, destPath }, async () => {
+                assertMcpPage(authCtx, 'files', 'control:device');
+                assertDestructiveAllowed(authCtx, confirm, 'download_url_to_device');
+                const dev = await assertDeviceOwnership(authCtx, deviceId);
+                const cmd = dev?.platform?.startsWith('win')
+                    ? `powershell -Command "Invoke-WebRequest -Uri '${url.replace(/'/g, "''")}' -OutFile '${destPath.replace(/'/g, "''")}'"`
+                    : `curl -fsSL '${url.replace(/'/g, "'\"'\"'")}' -o '${destPath.replace(/'/g, "'\"'\"'")}'`;
+                return okJson(await runShellCommandOnDevice(deviceId, cmd, 15000));
+            })
+    );
+
+    server.tool(
+        'set_volume',
+        'Set audio output volume (0-100) or mute/unmute the remote machine.',
+        { deviceId: z.string().min(1), level: z.number().min(0).max(100).optional(), mute: z.boolean().optional() },
+        async ({ deviceId, level = 50, mute }) =>
+            withTool(authCtx, 'set_volume', deviceId, { level, mute }, async () => {
+                assertMcpPage(authCtx, 'devices', 'control:device');
+                const dev = await assertDeviceOwnership(authCtx, deviceId);
+                if (dev?.platform === 'android') {
+                    return okJson(await dispatchAndWait(deviceId, 'SET_VOLUME', { level, mute }, null, 8000));
+                }
+                const cmd =
+                    dev?.platform === 'darwin' || dev?.platform === 'macos'
+                        ? typeof mute === 'boolean'
+                            ? `osascript -e 'set volume output volume ${Math.round(level)} output muted ${mute}'`
+                            : `osascript -e 'set volume output volume ${Math.round(level)}'`
+                        : dev?.platform?.startsWith('win')
+                          ? 'powershell -Command "$obj = New-Object -ComObject WScript.Shell; 1..50 | ForEach-Object { $obj.SendKeys([char]174) }"'
+                          : `amixer set Master ${Math.round(level)}% >/dev/null 2>&1 || pactl set-sink-volume @DEFAULT_SINK@ ${Math.round(level)}%`;
+                return okJson(await runShellCommandOnDevice(deviceId, cmd, 8000));
+            })
+    );
+
+    server.tool(
+        'power_control',
+        'Sleep, restart, or shut down the remote machine.',
+        { deviceId: z.string().min(1), action: z.enum(['sleep', 'restart', 'shutdown']), confirm: z.boolean().optional() },
+        async ({ deviceId, action, confirm = true }) =>
+            withTool(authCtx, 'power_control', deviceId, { action }, async () => {
+                assertMcpPage(authCtx, 'devices', 'control:device');
+                assertDestructiveAllowed(authCtx, confirm, 'power_control');
+                const dev = await assertDeviceOwnership(authCtx, deviceId);
+                const cmd = dev?.platform?.startsWith('win')
+                    ? action === 'restart'
+                        ? 'shutdown /r /t 2'
+                        : action === 'shutdown'
+                          ? 'shutdown /s /t 2'
+                          : 'rundll32.exe powrprof.dll,SetSuspendState 0,1,0'
+                    : dev?.platform === 'darwin' || dev?.platform === 'macos'
+                      ? action === 'restart'
+                          ? 'osascript -e \'tell application "System Events" to restart\''
+                          : action === 'shutdown'
+                            ? 'osascript -e \'tell application "System Events" to shut down\''
+                            : 'pmset sleepnow'
+                      : action === 'restart'
+                        ? 'systemctl reboot'
+                        : action === 'shutdown'
+                          ? 'systemctl poweroff'
+                          : 'systemctl suspend';
+                return okJson(await runShellCommandOnDevice(deviceId, cmd, 8000));
             })
     );
 
@@ -667,17 +980,13 @@ function createZenvoraMcpServer(authCtx) {
                     preferredEngine: engine,
                 });
                 let dispatched = false;
-                if (plan.openClawSteps?.length || plan.script) {
+                if (plan.script) {
                     const { getConnectionRegistry } = require('../sockets/registry');
                     const { dispatchAgentCommand } = require('../sockets/dispatchAgent');
                     const res = dispatchAgentCommand(
                         deviceId,
-                        'OPENCLAW_EXECUTE',
-                        {
-                            taskId: `mcp-openclaw-${Date.now()}`,
-                            steps: plan.openClawSteps || [],
-                            script: plan.script,
-                        },
+                        'SHELL_EXEC',
+                        { command: plan.script },
                         getConnectionRegistry()
                     );
                     dispatched = Boolean(res.ok);
@@ -1127,6 +1436,39 @@ function createZenvoraMcpServer(authCtx) {
             contents: [{ uri: uri.href, mimeType: 'text/markdown', text: content }],
         };
     });
+
+    server.resource('zenvora-devices-online', 'zenvora://devices/online', async (uri) => {
+        assertMcpPage(authCtx, 'devices', 'read:devices');
+        const query =
+            authCtx.isAdmin || userHasPage(authCtx.pages, 'devices.any')
+                ? {}
+                : { userId: authCtx.userId };
+        const docs = await Device.find(query).lean();
+        const online = docs.filter((d) => isDeviceOnline(d.deviceId)).map((d) => ({
+            deviceId: d.deviceId,
+            hostname: d.hostname,
+            platform: d.platform,
+            status: 'online',
+        }));
+        return {
+            contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify({ onlineCount: online.length, devices: online }, null, 2) }],
+        };
+    });
+
+    server.resource('zenvora-system-overview', 'zenvora://system/overview', async (uri) => {
+        assertMcpPage(authCtx, 'devices', 'read:devices');
+        const query =
+            authCtx.isAdmin || userHasPage(authCtx.pages, 'devices.any')
+                ? {}
+                : { userId: authCtx.userId };
+        const docs = await Device.find(query).lean();
+        const onlineCount = docs.filter((d) => isDeviceOnline(d.deviceId)).length;
+        return {
+            contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify({ totalDevices: docs.length, onlineAgents: onlineCount, engine: 'zenvora-node' }, null, 2) }],
+        };
+    });
+
+    registerAdvancedMcpTools(server, authCtx, withTool);
 
     return server;
 }

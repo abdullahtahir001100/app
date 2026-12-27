@@ -199,11 +199,11 @@ export function AiPilotModal({ open, onOpenChange, deviceId }: AiPilotModalProps
                     Hybrid Turbo Mode
                   </Badge>
                   <Badge variant="outline" className="text-[10px] text-emerald-600 border-emerald-500/30 bg-emerald-500/5 font-mono">
-                    OpenClaw + SQLite DB
+                    Native Agent + SQLite DB
                   </Badge>
                 </DialogTitle>
                 <DialogDescription className="text-xs text-muted-foreground mt-0.5">
-                  Autonomous Microsoft UFO + OpenClaw engine running on Rust client with direct access to tracked OS database.
+                  Native Rust agent with direct access to tracked OS database.
                 </DialogDescription>
               </div>
             </div>

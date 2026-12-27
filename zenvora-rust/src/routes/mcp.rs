@@ -1,10 +1,15 @@
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
-    response::IntoResponse,
-    routing::{delete, get, patch, post},
+    http::{HeaderMap, StatusCode},
+    response::{
+        sse::{Event, KeepAlive, Sse},
+        IntoResponse,
+    },
+    routing::{delete, get, patch},
     Json, Router,
 };
+use futures_util::stream::{self, Stream, StreamExt};
+use std::convert::Infallible;
 use rand::Rng;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -19,7 +24,7 @@ use crate::{
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/", post(mcp_rpc))
+        .route("/", get(mcp_sse).post(mcp_rpc))
         .route("/tokens", get(list_tokens).post(create_token))
         .route("/tokens/:id", delete(delete_token))
         .route("/logs", get(list_mcp_logs))
@@ -382,7 +387,7 @@ async fn clear_mcp_logs(State(state): State<AppState>, auth: AuthUser) -> impl I
     (StatusCode::OK, Json(json!({ "success": true })))
 }
 
-fn resolve_agent(state: &AppState, auth: &AuthUser, requested: &str) -> Result<AgentConn, Value> {
+pub(super) fn resolve_agent(state: &AppState, auth: &AuthUser, requested: &str) -> Result<AgentConn, Value> {
     let req = requested.trim();
     let is_auto = req.is_empty() || req.eq_ignore_ascii_case("auto") || req.eq_ignore_ascii_case("first");
     if !is_auto {
@@ -420,7 +425,7 @@ fn resolve_agent(state: &AppState, auth: &AuthUser, requested: &str) -> Result<A
     }))
 }
 
-async fn exec_file_action(
+pub(super) async fn exec_file_action(
     state: &AppState,
     agent: &AgentConn,
     op: &str,
@@ -428,8 +433,9 @@ async fn exec_file_action(
     extra: Value,
 ) -> Value {
     let req_id = format!("mcp-file-{}", Uuid::new_v4().simple());
-    let (tx, rx) = oneshot::channel::<Value>();
+    let (tx, mut rx) = oneshot::channel::<Value>();
     state.hub.file_waiters.insert(req_id.clone(), tx);
+    let mut ev_rx = state.hub.agent_event_tx.subscribe();
 
     let mut payload = json!({
         "request_id": req_id,
@@ -445,7 +451,7 @@ async fn exec_file_action(
     let pkt = json!({
         "type": "dispatch_control",
         "targetDeviceId": agent.device_id,
-        "action": "FILE_EXEC",
+        "action": op,
         "request_id": req_id,
         "payload": payload,
     });
@@ -455,19 +461,44 @@ async fn exec_file_action(
         .is_err()
     {
         state.hub.file_waiters.remove(&req_id);
-        return json!({ "isError": true, "content": [{ "type": "text", "text": "Failed to send FILE_EXEC to agent" }] });
+        return json!({ "isError": true, "content": [{ "type": "text", "text": "Failed to send file action to agent" }] });
     }
 
-    match tokio::time::timeout(Duration::from_secs(12), rx).await {
-        Ok(Ok(res)) => json!({ "content": [{ "type": "text", "text": res.to_string() }] }),
-        _ => {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
             state.hub.file_waiters.remove(&req_id);
-            json!({ "isError": true, "content": [{ "type": "text", "text": format!("Timed out waiting for {} on '{}'", op, path) }] })
+            return json!({ "isError": true, "content": [{ "type": "text", "text": format!("Timed out waiting for {} on '{}'", op, path) }] });
+        }
+        tokio::select! {
+            res = &mut rx => {
+                if let Ok(v) = res {
+                    return json!({ "content": [{ "type": "text", "text": v.to_string() }] });
+                }
+            }
+            ev = tokio::time::timeout(remaining, ev_rx.recv()) => {
+                match ev {
+                    Ok(Ok((dev, v))) if dev == agent.device_id => {
+                        let ch = v.get("channel").and_then(|c| c.as_str()).unwrap_or("");
+                        let has_fr = v.get("file_result").is_some();
+                        let la = v.get("last_action").and_then(|c| c.as_str()).unwrap_or("");
+                        if (ch == "files" || has_fr) && (la.is_empty() || la == op) {
+                            state.hub.file_waiters.remove(&req_id);
+                            return json!({ "content": [{ "type": "text", "text": v.to_string() }] });
+                        }
+                    }
+                    Ok(Ok(_)) => continue,
+                    _ => break,
+                }
+            }
         }
     }
+    state.hub.file_waiters.remove(&req_id);
+    json!({ "isError": true, "content": [{ "type": "text", "text": format!("Timed out waiting for {} on '{}'", op, path) }] })
 }
 
-async fn dispatch_and_wait_event(
+pub(super) async fn dispatch_and_wait_event(
     state: &AppState,
     agent: &AgentConn,
     action: &str,
@@ -599,40 +630,154 @@ async fn capture_live_frame(
 }
 
 fn tool_definitions() -> Value {
-    json!([
-        { "name": "who_am_i", "description": "Get authenticated MCP user and permissions", "inputSchema": { "type": "object", "properties": {} } },
-        { "name": "list_devices", "description": "List all paired devices with live online/offline status, IP, OS, battery, and hardware info", "inputSchema": { "type": "object", "properties": {} } },
-        { "name": "get_device_details", "description": "Get detailed hardware, geo, network, and presence info for a device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" } } } },
-        { "name": "lock_device", "description": "Lock a connected device screen immediately", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" } } } },
-        { "name": "control_agent_lifecycle", "description": "Restart, update, or check status of a connected agent", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "action": { "type": "string" } } } },
-        { "name": "run_shell_command", "description": "Execute a shell/terminal command on a device and return live output", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "command": { "type": "string" } }, "required": ["command"] } },
-        { "name": "dispatch_shell", "description": "Alias for run_shell_command", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "command": { "type": "string" } }, "required": ["command"] } },
-        { "name": "send_agent_command", "description": "Send any raw action + payload to an agent and wait dynamically for its response", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "action": { "type": "string" }, "payload": { "type": "object" } }, "required": ["action"] } },
-        { "name": "take_screenshot", "description": "Capture a live screenshot from the device screen and return it as an image", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "maxWidth": { "type": "number" }, "quality": { "type": "number" } } } },
-        { "name": "capture_camera", "description": "Capture a live photo frame from the device camera and return it as an image", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "camera": { "type": "string" }, "cameraIndex": { "type": "number" } } } },
-        { "name": "gui_interact", "description": "Control screen motion and input: mouse move, click, double_click, right_click, drag, scroll, tap, swipe, type text, or key press", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "mode": { "type": "string", "description": "click | double_click | right_click | move | drag | scroll | tap | swipe | type | key" }, "x": { "type": "number" }, "y": { "type": "number" }, "x2": { "type": "number" }, "y2": { "type": "number" }, "dx": { "type": "number" }, "dy": { "type": "number" }, "text": { "type": "string" }, "key": { "type": "string" }, "button": { "type": "string" } }, "required": ["mode"] } },
-        { "name": "get_ui_elements", "description": "Inspect live UI/accessibility tree elements on the device screen", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" } } } },
-        { "name": "launch_app", "description": "Launch an application by name or package on the device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "appName": { "type": "string" }, "packageName": { "type": "string" } } } },
-        { "name": "list_files", "description": "List directory contents on a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" } } } },
-        { "name": "read_file", "description": "Read file contents from a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" } }, "required": ["path"] } },
-        { "name": "write_file", "description": "Write or update a file on a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" }, "content": { "type": "string" } }, "required": ["path", "content"] } },
-        { "name": "search_files", "description": "Search for files by name/pattern on a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" }, "query": { "type": "string" } }, "required": ["query"] } },
-        { "name": "create_directory", "description": "Create a directory on a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" } }, "required": ["path"] } },
-        { "name": "delete_file", "description": "Delete a file or directory on a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" } }, "required": ["path"] } },
-        { "name": "get_activity_logs", "description": "Fetch recent device activity logs (apps, windows, events)", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "limit": { "type": "number" } } } },
-        { "name": "get_browser_history", "description": "Fetch browser URL history for a device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "limit": { "type": "number" } } } },
-        { "name": "get_app_history", "description": "Fetch application launch & usage history for a device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "limit": { "type": "number" } } } },
-        { "name": "get_notifications", "description": "Read recent notifications captured from a device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "limit": { "type": "number" } } } },
-        { "name": "get_phone_calls_sms", "description": "Fetch call logs and SMS messages for an Android device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "limit": { "type": "number" } } } },
-        { "name": "get_contacts", "description": "Fetch contacts synced from a device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "limit": { "type": "number" } } } },
-        { "name": "admin_list_users", "description": "Admin only: list registered Zenvora users", "inputSchema": { "type": "object", "properties": {} } },
-        { "name": "admin_security_overview", "description": "Admin only: get security & audit overview", "inputSchema": { "type": "object", "properties": {} } }
-    ])
+    let mut tools = vec![
+        json!({ "name": "who_am_i", "description": "Get authenticated MCP user and permissions", "inputSchema": { "type": "object", "properties": {} } }),
+        json!({ "name": "list_devices", "description": "List all paired devices with live online/offline status, IP, OS, battery, and hardware info", "inputSchema": { "type": "object", "properties": {} } }),
+        json!({ "name": "get_device_details", "description": "Get detailed hardware, geo, network, and presence info for a device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" } } } }),
+        json!({ "name": "lock_device", "description": "Lock a connected device screen immediately", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" } } } }),
+        json!({ "name": "control_agent_lifecycle", "description": "Restart, update, or check status of a connected agent", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "action": { "type": "string" } } } }),
+        json!({ "name": "run_shell_command", "description": "Execute a shell/terminal command on a device and return live output", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "command": { "type": "string" } }, "required": ["command"] } }),
+        json!({ "name": "dispatch_shell", "description": "Alias for run_shell_command", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "command": { "type": "string" } }, "required": ["command"] } }),
+        json!({ "name": "send_agent_command", "description": "Send any raw action + payload to an agent and wait dynamically for its response", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "action": { "type": "string" }, "payload": { "type": "object" } }, "required": ["action"] } }),
+        json!({ "name": "take_screenshot", "description": "Capture a live screenshot from the device screen and return it as an image", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "maxWidth": { "type": "number" }, "quality": { "type": "number" } } } }),
+        json!({ "name": "capture_camera", "description": "Capture a live photo frame from the device camera and return it as an image", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "camera": { "type": "string" }, "cameraIndex": { "type": "number" } } } }),
+        json!({ "name": "gui_interact", "description": "Control screen motion and input: mouse move, click, double_click, right_click, drag, scroll, tap, swipe, type text, or key press. Optionally set returnScreenshot=true or returnUiTree=true to verify immediately.", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "mode": { "type": "string", "description": "click | double_click | right_click | move | drag | scroll | tap | swipe | type | key" }, "x": { "type": "number" }, "y": { "type": "number" }, "x2": { "type": "number" }, "y2": { "type": "number" }, "dx": { "type": "number" }, "dy": { "type": "number" }, "text": { "type": "string" }, "key": { "type": "string" }, "button": { "type": "string" }, "returnScreenshot": { "type": "boolean" }, "returnUiTree": { "type": "boolean" } }, "required": ["mode"] } }),
+        json!({ "name": "batch_gui_actions", "description": "Execute a multi-step sequence of GUI actions (move, click, double_click, right_click, drag, scroll, tap, swipe, type, key, wait) in a single call, optionally returning a final screenshot", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "actions": { "type": "array", "items": { "type": "object" } }, "delayMs": { "type": "number" }, "returnScreenshot": { "type": "boolean" } }, "required": ["actions"] } }),
+        json!({ "name": "get_ui_elements", "description": "Inspect live UI/accessibility tree elements on the device screen", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" } } } }),
+        json!({ "name": "launch_app", "description": "Launch an application by name or package on the device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "appName": { "type": "string" }, "packageName": { "type": "string" } } } }),
+        json!({ "name": "open_url", "description": "Open a URL in the default browser on the remote machine", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "url": { "type": "string" } }, "required": ["url"] } }),
+        json!({ "name": "get_clipboard", "description": "Read current clipboard text from the remote machine", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" } } } }),
+        json!({ "name": "set_clipboard", "description": "Set clipboard text on the remote machine", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "text": { "type": "string" } }, "required": ["text"] } }),
+        json!({ "name": "get_system_metrics", "description": "Get live CPU, memory, disk usage, and OS uptime from the remote machine", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" } } } }),
+        json!({ "name": "list_processes", "description": "List running processes on the remote machine", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "filter": { "type": "string" } } } }),
+        json!({ "name": "kill_process", "description": "Terminate a process by PID or name on the remote machine", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "pid": { "type": "number" }, "name": { "type": "string" } } } }),
+        json!({ "name": "list_windows", "description": "List open GUI windows and active foreground applications on the remote machine", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" } } } }),
+        json!({ "name": "focus_window", "description": "Bring a specific application or window title to the foreground on the remote machine", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "appName": { "type": "string" }, "title": { "type": "string" } } } }),
+        json!({ "name": "wait_for_ui_text", "description": "Poll the live UI tree every 400ms until specific text appears on screen or timeout is reached", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "text": { "type": "string" }, "timeoutMs": { "type": "number" } }, "required": ["text"] } }),
+        json!({ "name": "download_url_to_device", "description": "Download a file from any HTTP/HTTPS URL directly onto the remote machine", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "url": { "type": "string" }, "destPath": { "type": "string" } }, "required": ["url", "destPath"] } }),
+        json!({ "name": "set_volume", "description": "Set audio output volume (0-100) or mute/unmute the remote machine", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "level": { "type": "number" }, "mute": { "type": "boolean" } } } }),
+        json!({ "name": "power_control", "description": "Sleep, restart, or shut down the remote machine (requires allowDestructive)", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "action": { "type": "string", "description": "sleep | restart | shutdown" } }, "required": ["action"] } }),
+        json!({ "name": "vault_list_files", "description": "List files and folders stored in the Zenvora Cloud/Virtual Vault", "inputSchema": { "type": "object", "properties": { "parentPath": { "type": "string" } } } }),
+        json!({ "name": "vault_read_file", "description": "Read a text file from the Zenvora Cloud/Virtual Vault", "inputSchema": { "type": "object", "properties": { "id": { "type": "string" }, "path": { "type": "string" } } } }),
+        json!({ "name": "vault_write_file", "description": "Save a text file into the Zenvora Cloud/Virtual Vault", "inputSchema": { "type": "object", "properties": { "parentPath": { "type": "string" }, "name": { "type": "string" }, "content": { "type": "string" } }, "required": ["name", "content"] } }),
+        json!({ "name": "list_files", "description": "List directory contents on a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" } } } }),
+        json!({ "name": "read_file", "description": "Read file contents from a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" } }, "required": ["path"] } }),
+        json!({ "name": "write_file", "description": "Write or update a file on a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" }, "content": { "type": "string" } }, "required": ["path", "content"] } }),
+        json!({ "name": "search_files", "description": "Search for files by name/pattern on a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" }, "query": { "type": "string" } }, "required": ["query"] } }),
+        json!({ "name": "create_directory", "description": "Create a directory on a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" } }, "required": ["path"] } }),
+        json!({ "name": "delete_file", "description": "Delete a file or directory on a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" } }, "required": ["path"] } }),
+        json!({ "name": "get_activity_logs", "description": "Fetch recent device activity logs (apps, windows, events)", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "limit": { "type": "number" } } } }),
+        json!({ "name": "get_browser_history", "description": "Fetch browser URL history for a device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "limit": { "type": "number" } } } }),
+        json!({ "name": "get_app_history", "description": "Fetch application launch & usage history for a device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "limit": { "type": "number" } } } }),
+        json!({ "name": "get_notifications", "description": "Read recent notifications captured from a device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "limit": { "type": "number" } } } }),
+        json!({ "name": "get_phone_calls_sms", "description": "Fetch call logs and SMS messages for an Android device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "limit": { "type": "number" } } } }),
+        json!({ "name": "get_contacts", "description": "Fetch contacts synced from a device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "limit": { "type": "number" } } } }),
+        json!({ "name": "admin_list_users", "description": "Admin only: list registered Zenvora users", "inputSchema": { "type": "object", "properties": {} } }),
+        json!({ "name": "admin_security_overview", "description": "Admin only: get security & audit overview", "inputSchema": { "type": "object", "properties": {} } }),
+    ];
+    tools.extend(super::mcp_advanced::extra_tool_definitions());
+    Value::Array(tools)
+}
+
+async fn check_mcp_rate_limit(state: &AppState, user_id: Uuid) -> bool {
+    let key = format!("zenvora:mcp_rl:{}", user_id);
+    if let Ok(mut conn) = state.redis.get().await {
+        let count: i64 = deadpool_redis::redis::cmd("INCR")
+            .arg(&key)
+            .query_async(&mut conn)
+            .await
+            .unwrap_or(1);
+        if count == 1 {
+            let _: Result<(), _> = deadpool_redis::redis::cmd("EXPIRE")
+                .arg(&key)
+                .arg(60)
+                .query_async(&mut conn)
+                .await;
+        }
+        return count <= 120;
+    }
+    true
+}
+
+async fn resolve_mcp_allow_destructive(state: &AppState, headers: &HeaderMap) -> bool {
+    let auth_header = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let token = auth_header
+        .strip_prefix("Bearer ")
+        .or_else(|| auth_header.strip_prefix("bearer "))
+        .unwrap_or("")
+        .trim();
+    if token.starts_with("zmcp_") || token.starts_with("zv_mcp_") {
+        let token_hash = hash_sha256_prefixed(token);
+        return sqlx::query_scalar::<_, bool>(
+            "SELECT allow_destructive FROM mcp_tokens WHERE token_hash = $1 AND revoked_at IS NULL LIMIT 1",
+        )
+        .bind(token_hash)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(true);
+    }
+    true
+}
+
+fn is_destructive_tool(tool_name: &str) -> bool {
+    super::mcp_advanced::is_extra_destructive(tool_name)
+        || matches!(
+        tool_name,
+        "delete_file"
+            | "lock_device"
+            | "run_shell_command"
+            | "dispatch_shell"
+            | "control_agent_lifecycle"
+            | "kill_process"
+            | "vault_write_file"
+            | "power_control"
+            | "download_url_to_device"
+    )
+}
+
+async fn mcp_sse(_auth: AuthUser) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let initial = stream::once(async {
+        Ok::<Event, Infallible>(Event::default().event("endpoint").data("/mcp"))
+    });
+    let ticks = stream::unfold((), |_| async {
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        Some((Ok::<Event, Infallible>(Event::default().comment("keepalive")), ()))
+    });
+    let combined = initial.chain(ticks);
+    Sse::new(combined).keep_alive(KeepAlive::default())
+}
+
+pub(super) fn build_gui_packet(device_id: &str, args: &Value) -> (String, Value, Value) {
+    let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("click").to_lowercase();
+    let (act, payload) = match mode.as_str() {
+        "tap" => ("INPUT_TAP", json!({ "x": args.get("x"), "y": args.get("y") })),
+        "swipe" => ("INPUT_SWIPE", json!({ "x1": args.get("x"), "y1": args.get("y"), "x2": args.get("x2"), "y2": args.get("y2") })),
+        "type" => ("INPUT_TEXT", json!({ "text": args.get("text") })),
+        "key" | "press_key" | "hotkey" => ("REMOTE_KEY", json!({ "key": args.get("key"), "action": "press" })),
+        "move" | "mouse_move" => ("REMOTE_MOUSE", json!({ "type": "move", "x": args.get("x"), "y": args.get("y") })),
+        "scroll" => ("REMOTE_MOUSE", json!({ "type": "scroll", "x": args.get("x"), "y": args.get("y"), "dx": args.get("dx"), "dy": args.get("dy") })),
+        "right_click" => ("REMOTE_MOUSE", json!({ "type": "click", "button": "right", "x": args.get("x"), "y": args.get("y") })),
+        "double_click" => ("REMOTE_MOUSE", json!({ "type": "double_click", "button": "left", "x": args.get("x"), "y": args.get("y") })),
+        _ => ("REMOTE_MOUSE", json!({ "type": mode, "button": args.get("button").cloned().unwrap_or_else(|| json!("left")), "x": args.get("x"), "y": args.get("y") })),
+    };
+    let pkt = json!({
+        "type": "dispatch_control",
+        "targetDeviceId": device_id,
+        "action": act,
+        "payload": payload,
+    });
+    (act.to_string(), payload, pkt)
 }
 
 async fn mcp_rpc(
     State(state): State<AppState>,
     auth: AuthUser,
+    headers: HeaderMap,
     Json(req): Json<McpRpcReq>,
 ) -> impl IntoResponse {
     let started = Instant::now();
@@ -650,12 +795,112 @@ async fn mcp_rpc(
             json!({
                 "protocolVersion": "2024-11-05",
                 "serverInfo": { "name": "zenvora-rust-mcp", "version": env!("CARGO_PKG_VERSION") },
-                "capabilities": { "tools": { "listChanged": false } }
+                "capabilities": {
+                    "tools": { "listChanged": false },
+                    "resources": { "subscribe": false, "listChanged": false },
+                    "prompts": { "listChanged": false }
+                }
             })
         }
         "notifications/initialized" | "ping" => {
             logged_tool = Some(req.method.clone());
             json!({})
+        }
+        "resources/list" => {
+            logged_tool = Some("resources/list".to_string());
+            json!({
+                "resources": [
+                    {
+                        "uri": "zenvora://devices/online",
+                        "name": "Online Devices",
+                        "description": "Live list of online Zenvora devices and hardware metadata",
+                        "mimeType": "application/json"
+                    },
+                    {
+                        "uri": "zenvora://system/overview",
+                        "name": "Fleet Overview",
+                        "description": "Summary of registered devices, online agents, and recent activity",
+                        "mimeType": "application/json"
+                    }
+                ]
+            })
+        }
+        "resources/read" => {
+            let uri = req.params.as_ref().and_then(|p| p.get("uri")).and_then(|v| v.as_str()).unwrap_or("");
+            logged_tool = Some(format!("resources/read:{}", uri));
+            let see_all = auth.role == "admin";
+            let body_json = match uri {
+                "zenvora://devices/online" => {
+                    let list: Vec<Value> = state
+                        .hub
+                        .agents
+                        .iter()
+                        .filter(|e| see_all || e.value().user_id == auth.id)
+                        .map(|e| json!({
+                            "deviceId": e.key(),
+                            "hostname": e.value().hostname,
+                            "platform": e.value().platform,
+                            "status": "online"
+                        }))
+                        .collect();
+                    json!({ "onlineCount": list.len(), "devices": list })
+                }
+                "zenvora://system/overview" => {
+                    let total_devices = sqlx::query_scalar::<_, i64>(
+                        "SELECT COUNT(*) FROM devices WHERE ($1 OR user_id = $2)",
+                    )
+                    .bind(see_all)
+                    .bind(auth.id)
+                    .fetch_one(&state.db)
+                    .await
+                    .unwrap_or(0);
+                    let online_count = state
+                        .hub
+                        .agents
+                        .iter()
+                        .filter(|e| see_all || e.value().user_id == auth.id)
+                        .count();
+                    json!({ "totalDevices": total_devices, "onlineAgents": online_count, "engine": "zenvora-rust" })
+                }
+                _ => json!({ "error": format!("Unknown resource URI: {}", uri) }),
+            };
+            json!({
+                "contents": [{
+                    "uri": uri,
+                    "mimeType": "application/json",
+                    "text": body_json.to_string()
+                }]
+            })
+        }
+        "prompts/list" => {
+            logged_tool = Some("prompts/list".to_string());
+            json!({
+                "prompts": [
+                    {
+                        "name": "remote_desktop_session",
+                        "description": "Operate a remote machine interactively like sitting in front of it",
+                        "arguments": [{ "name": "deviceId", "required": false }]
+                    },
+                    {
+                        "name": "diagnose_and_fix",
+                        "description": "Inspect CPU, RAM, disk, and processes on a remote machine",
+                        "arguments": [{ "name": "deviceId", "required": false }]
+                    }
+                ]
+            })
+        }
+        "prompts/get" => {
+            let pname = req.params.as_ref().and_then(|p| p.get("name")).and_then(|v| v.as_str()).unwrap_or("");
+            logged_tool = Some(format!("prompts/get:{}", pname));
+            let text = match pname {
+                "remote_desktop_session" => "1. Call list_devices to find the target deviceId. 2. Call take_screenshot or get_ui_elements to see the screen. 3. Use batch_gui_actions or gui_interact (with returnScreenshot=true) and run_shell_command / open_url / set_clipboard to operate the machine directly.",
+                "diagnose_and_fix" => "1. Call get_system_metrics for CPU/RAM/disk/uptime. 2. Call list_processes to spot heavy processes. 3. Use run_shell_command or kill_process if remediation is needed.",
+                _ => "Use list_devices, take_screenshot, gui_interact, batch_gui_actions, and run_shell_command to control any connected machine.",
+            };
+            json!({
+                "description": pname,
+                "messages": [{ "role": "user", "content": { "type": "text", "text": text } }]
+            })
         }
         "tools/list" => {
             logged_tool = Some("tools/list".to_string());
@@ -673,7 +918,19 @@ async fn mcp_rpc(
             }
             let see_all = auth.role == "admin";
 
-            let out = match tool_name {
+            let rate_ok = check_mcp_rate_limit(&state, auth.id).await;
+            let allow_destr = if is_destructive_tool(tool_name) {
+                resolve_mcp_allow_destructive(&state, &headers).await
+            } else {
+                true
+            };
+
+            let out = if !rate_ok {
+                json!({ "isError": true, "content": [{ "type": "text", "text": "MCP rate limit exceeded (max 120 requests/min). Please retry shortly." }] })
+            } else if !allow_destr {
+                json!({ "isError": true, "content": [{ "type": "text", "text": format!("Permission denied: this MCP token has allowDestructive=false and cannot run '{}'.", tool_name) }] })
+            } else {
+                match tool_name {
                 "who_am_i" => json!({
                     "content": [{ "type": "text", "text": json!({ "id": auth.id, "email": auth.email, "role": auth.role, "engine": "zenvora-rust" }).to_string() }]
                 }),
@@ -752,9 +1009,9 @@ async fn mcp_rpc(
                         dispatch_and_wait_event(
                             &state,
                             &a,
-                            "EXEC_SHELL",
+                            "SHELL_EXECUTE",
                             json!({ "command": cmd }),
-                            &["shell_result", "terminal_output", "command_result", "sys_error"],
+                            &["shell_output", "shell_result", "terminal_output", "command_result", "sys_error"],
                             12,
                         )
                         .await
@@ -816,31 +1073,354 @@ async fn mcp_rpc(
                 },
                 "gui_interact" => match resolve_agent(&state, &auth, dev_arg) {
                     Ok(a) => {
-                        let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("click").to_lowercase();
-                        let (act, payload) = match mode.as_str() {
-                            "tap" => ("INPUT_TAP", json!({ "x": args.get("x"), "y": args.get("y") })),
-                            "swipe" => ("INPUT_SWIPE", json!({ "x1": args.get("x"), "y1": args.get("y"), "x2": args.get("x2"), "y2": args.get("y2") })),
-                            "type" => ("INPUT_TEXT", json!({ "text": args.get("text") })),
-                            "key" | "press_key" | "hotkey" => ("REMOTE_KEY", json!({ "key": args.get("key"), "action": "press" })),
-                            "move" | "mouse_move" => ("REMOTE_MOUSE", json!({ "type": "move", "x": args.get("x"), "y": args.get("y") })),
-                            "scroll" => ("REMOTE_MOUSE", json!({ "type": "scroll", "x": args.get("x"), "y": args.get("y"), "dx": args.get("dx"), "dy": args.get("dy") })),
-                            "right_click" => ("REMOTE_MOUSE", json!({ "type": "click", "button": "right", "x": args.get("x"), "y": args.get("y") })),
-                            "double_click" => ("REMOTE_MOUSE", json!({ "type": "double_click", "button": "left", "x": args.get("x"), "y": args.get("y") })),
-                            _ => ("REMOTE_MOUSE", json!({ "type": mode, "button": args.get("button").cloned().unwrap_or_else(|| json!("left")), "x": args.get("x"), "y": args.get("y") })),
-                        };
-                        let pkt = json!({
-                            "type": "dispatch_control",
-                            "targetDeviceId": a.device_id,
-                            "action": act,
-                            "payload": payload,
-                        });
+                        let (act, payload, pkt) = build_gui_packet(&a.device_id, &args);
                         let ok = a.tx.try_send(axum::extract::ws::Message::Text(pkt.to_string())).is_ok();
-                        json!({ "content": [{ "type": "text", "text": json!({ "dispatched": ok, "deviceId": a.device_id, "action": act, "payload": payload }).to_string() }] })
+                        let want_shot = args.get("returnScreenshot").and_then(|v| v.as_bool()).unwrap_or(false);
+                        let want_tree = args.get("returnUiTree").and_then(|v| v.as_bool()).unwrap_or(false);
+                        if want_shot {
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                            capture_live_frame(&state, &a, "START_SCREEN_STREAM", "STOP_SCREEN_STREAM", json!({ "quality": "high", "max_width": 1440, "jpeg_quality": 70, "target_fps": 15 }), 4).await
+                        } else if want_tree {
+                            tokio::time::sleep(Duration::from_millis(200)).await;
+                            dispatch_and_wait_event(&state, &a, "GET_UI_ELEMENTS", json!({}), &["ui_tree", "ui_elements", "sys_error"], 5).await
+                        } else {
+                            json!({ "content": [{ "type": "text", "text": json!({ "dispatched": ok, "deviceId": a.device_id, "action": act, "payload": payload }).to_string() }] })
+                        }
                     }
                     Err(e) => e,
                 },
+                "batch_gui_actions" => match resolve_agent(&state, &auth, dev_arg) {
+                    Ok(a) => {
+                        let actions = args.get("actions").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                        let delay_ms = args.get("delayMs").and_then(|v| v.as_u64()).unwrap_or(120).min(2000);
+                        let mut executed = 0usize;
+                        for step in &actions {
+                            let mode = step.get("mode").and_then(|v| v.as_str()).unwrap_or("");
+                            if mode == "wait" {
+                                let ms = step.get("ms").and_then(|v| v.as_u64()).unwrap_or(300).min(5000);
+                                tokio::time::sleep(Duration::from_millis(ms)).await;
+                                executed += 1;
+                                continue;
+                            }
+                            let (_act, _pl, pkt) = build_gui_packet(&a.device_id, step);
+                            if a.tx.try_send(axum::extract::ws::Message::Text(pkt.to_string())).is_ok() {
+                                executed += 1;
+                            }
+                            if delay_ms > 0 {
+                                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                            }
+                        }
+                        let want_shot = args.get("returnScreenshot").and_then(|v| v.as_bool()).unwrap_or(false);
+                        if want_shot {
+                            capture_live_frame(&state, &a, "START_SCREEN_STREAM", "STOP_SCREEN_STREAM", json!({ "quality": "high", "max_width": 1440, "jpeg_quality": 70, "target_fps": 15 }), 4).await
+                        } else {
+                            json!({ "content": [{ "type": "text", "text": json!({ "deviceId": a.device_id, "executed": executed, "total": actions.len() }).to_string() }] })
+                        }
+                    }
+                    Err(e) => e,
+                },
+                "open_url" => match resolve_agent(&state, &auth, dev_arg) {
+                    Ok(a) => {
+                        let url = args.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        if url.is_empty() {
+                            json!({ "isError": true, "content": [{ "type": "text", "text": "url is required" }] })
+                        } else if a.platform.eq_ignore_ascii_case("android") {
+                            dispatch_and_wait_event(&state, &a, "OPEN_URL", json!({ "url": url }), &["sys_ack", "sys_error", "command_result"], 6).await
+                        } else {
+                            let safe = url.replace('\'', "'\"'\"'");
+                            let cmd = if a.platform.to_lowercase().contains("win") {
+                                format!("powershell -Command \"Start-Process '{}'\"", url.replace('\'', "''"))
+                            } else if a.platform.to_lowercase().contains("mac") || a.platform.to_lowercase().contains("darwin") {
+                                format!("open '{}'", safe)
+                            } else {
+                                format!("xdg-open '{}' >/dev/null 2>&1 &", safe)
+                            };
+                            dispatch_and_wait_event(&state, &a, "SHELL_EXECUTE", json!({ "command": cmd }), &["shell_output", "command_result", "sys_error"], 8).await
+                        }
+                    }
+                    Err(e) => e,
+                },
+                "get_clipboard" => match resolve_agent(&state, &auth, dev_arg) {
+                    Ok(a) => {
+                        if a.platform.eq_ignore_ascii_case("android") {
+                            dispatch_and_wait_event(&state, &a, "GET_CLIPBOARD", json!({}), &["sys_ack", "command_result", "sys_error"], 6).await
+                        } else {
+                            let cmd = if a.platform.to_lowercase().contains("win") {
+                                "powershell -Command \"Get-Clipboard\""
+                            } else if a.platform.to_lowercase().contains("mac") || a.platform.to_lowercase().contains("darwin") {
+                                "pbpaste"
+                            } else {
+                                "xclip -o -selection clipboard 2>/dev/null || xsel -ob 2>/dev/null"
+                            };
+                            dispatch_and_wait_event(&state, &a, "SHELL_EXECUTE", json!({ "command": cmd }), &["shell_output", "command_result", "sys_error"], 8).await
+                        }
+                    }
+                    Err(e) => e,
+                },
+                "set_clipboard" => match resolve_agent(&state, &auth, dev_arg) {
+                    Ok(a) => {
+                        let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                        if a.platform.eq_ignore_ascii_case("android") {
+                            dispatch_and_wait_event(&state, &a, "SET_CLIPBOARD", json!({ "text": text }), &["sys_ack", "command_result", "sys_error"], 6).await
+                        } else {
+                            let cmd = if a.platform.to_lowercase().contains("win") {
+                                format!("powershell -Command \"Set-Clipboard -Value '{}'\"", text.replace('\'', "''"))
+                            } else if a.platform.to_lowercase().contains("mac") || a.platform.to_lowercase().contains("darwin") {
+                                format!("printf '%s' '{}' | pbcopy", text.replace('\'', "'\"'\"'"))
+                            } else {
+                                format!("printf '%s' '{}' | (xclip -i -selection clipboard 2>/dev/null || xsel -ib 2>/dev/null)", text.replace('\'', "'\"'\"'"))
+                            };
+                            dispatch_and_wait_event(&state, &a, "SHELL_EXECUTE", json!({ "command": cmd }), &["shell_output", "command_result", "sys_error"], 8).await
+                        }
+                    }
+                    Err(e) => e,
+                },
+                "get_system_metrics" => match resolve_agent(&state, &auth, dev_arg) {
+                    Ok(a) => {
+                        let cmd = if a.platform.to_lowercase().contains("win") {
+                            "powershell -Command \"Get-CimInstance Win32_OperatingSystem | Select-Object CSName,FreePhysicalMemory,TotalVisibleMemorySize,LastBootUpTime; Get-PSDrive -PSProvider FileSystem | Select-Object Name,Used,Free\""
+                        } else if a.platform.to_lowercase().contains("mac") || a.platform.to_lowercase().contains("darwin") {
+                            "hostname; uptime; vm_stat | head -n 8; df -h /"
+                        } else {
+                            "hostname; uptime; free -h; df -h /"
+                        };
+                        dispatch_and_wait_event(&state, &a, "SHELL_EXECUTE", json!({ "command": cmd }), &["shell_output", "command_result", "sys_error"], 8).await
+                    }
+                    Err(e) => e,
+                },
+                "list_processes" => match resolve_agent(&state, &auth, dev_arg) {
+                    Ok(a) => {
+                        let filter = args.get("filter").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        let cmd = if a.platform.to_lowercase().contains("win") {
+                            if filter.is_empty() {
+                                "powershell -Command \"Get-Process | Sort-Object CPU -Descending | Select-Object -First 40 Id,ProcessName,CPU,WS\"".to_string()
+                            } else {
+                                format!("powershell -Command \"Get-Process | Where-Object {{ $_.ProcessName -like '*{}*' }} | Select-Object -First 40 Id,ProcessName,CPU,WS\"", filter.replace('\'', ""))
+                            }
+                        } else if filter.is_empty() {
+                            "ps aux | head -n 45".to_string()
+                        } else {
+                            format!("ps aux | grep -i '{}' | grep -v grep | head -n 40", filter.replace('\'', ""))
+                        };
+                        dispatch_and_wait_event(&state, &a, "SHELL_EXECUTE", json!({ "command": cmd }), &["shell_output", "command_result", "sys_error"], 8).await
+                    }
+                    Err(e) => e,
+                },
+                "kill_process" => match resolve_agent(&state, &auth, dev_arg) {
+                    Ok(a) => {
+                        let pid = args.get("pid").and_then(|v| v.as_i64());
+                        let pname = args.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        let cmd = if a.platform.to_lowercase().contains("win") {
+                            if let Some(p) = pid {
+                                format!("powershell -Command \"Stop-Process -Id {} -Force\"", p)
+                            } else {
+                                format!("powershell -Command \"Stop-Process -Name '{}' -Force\"", pname.replace('\'', ""))
+                            }
+                        } else if let Some(p) = pid {
+                            format!("kill -9 {}", p)
+                        } else {
+                            format!("pkill -9 -f '{}'", pname.replace('\'', ""))
+                        };
+                        dispatch_and_wait_event(&state, &a, "SHELL_EXECUTE", json!({ "command": cmd }), &["shell_output", "command_result", "sys_error"], 8).await
+                    }
+                    Err(e) => e,
+                },
+                "list_windows" => match resolve_agent(&state, &auth, dev_arg) {
+                    Ok(a) => {
+                        let cmd = if a.platform.to_lowercase().contains("win") {
+                            "powershell -Command \"Get-Process | Where-Object { $_.MainWindowTitle -ne '' } | Select-Object Id,ProcessName,MainWindowTitle\""
+                        } else if a.platform.to_lowercase().contains("mac") || a.platform.to_lowercase().contains("darwin") {
+                            "osascript -e 'tell application \"System Events\" to get {name, title of every window} of (every process whose visible is true)'"
+                        } else {
+                            "wmctrl -l 2>/dev/null || xdotool search --onlyvisible --name '.' getwindowname %@ 2>/dev/null | head -n 40"
+                        };
+                        dispatch_and_wait_event(&state, &a, "SHELL_EXECUTE", json!({ "command": cmd }), &["shell_output", "command_result", "sys_error"], 8).await
+                    }
+                    Err(e) => e,
+                },
+                "focus_window" => match resolve_agent(&state, &auth, dev_arg) {
+                    Ok(a) => {
+                        let app_name = args.get("appName").or_else(|| args.get("title")).and_then(|v| v.as_str()).unwrap_or("").trim();
+                        let safe = app_name.replace('\'', "").replace('"', "");
+                        let cmd = if a.platform.to_lowercase().contains("win") {
+                            format!("powershell -Command \"$ws = New-Object -ComObject WScript.Shell; $ws.AppActivate('{}')\"", safe)
+                        } else if a.platform.to_lowercase().contains("mac") || a.platform.to_lowercase().contains("darwin") {
+                            format!("osascript -e 'tell application \"{}\" to activate'", safe)
+                        } else {
+                            format!("wmctrl -a '{}' 2>/dev/null || xdotool search --name '{}' windowactivate 2>/dev/null", safe, safe)
+                        };
+                        dispatch_and_wait_event(&state, &a, "SHELL_EXECUTE", json!({ "command": cmd }), &["shell_output", "command_result", "sys_error"], 8).await
+                    }
+                    Err(e) => e,
+                },
+                "wait_for_ui_text" => match resolve_agent(&state, &auth, dev_arg) {
+                    Ok(a) => {
+                        let target = args.get("text").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+                        let timeout_ms = args.get("timeoutMs").and_then(|v| v.as_u64()).unwrap_or(10000).clamp(500, 30000);
+                        let poll_start = Instant::now();
+                        let mut matched: Option<Value> = None;
+                        while poll_start.elapsed().as_millis() < timeout_ms as u128 {
+                            let res = dispatch_and_wait_event(&state, &a, "GET_UI_ELEMENTS", json!({}), &["ui_tree", "ui_elements", "sys_error"], 3).await;
+                            let serialized = res.to_string().to_lowercase();
+                            if !target.is_empty() && serialized.contains(&target) {
+                                matched = Some(res);
+                                break;
+                            }
+                            tokio::time::sleep(Duration::from_millis(400)).await;
+                        }
+                        if let Some(tree) = matched {
+                            json!({ "content": [{ "type": "text", "text": json!({ "found": true, "elapsedMs": poll_start.elapsed().as_millis(), "result": tree }).to_string() }] })
+                        } else {
+                            json!({ "content": [{ "type": "text", "text": json!({ "found": false, "timedOut": true, "elapsedMs": poll_start.elapsed().as_millis() }).to_string() }] })
+                        }
+                    }
+                    Err(e) => e,
+                },
+                "download_url_to_device" => match resolve_agent(&state, &auth, dev_arg) {
+                    Ok(a) => {
+                        let url = args.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        let dest = args.get("destPath").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        let cmd = if a.platform.to_lowercase().contains("win") {
+                            format!("powershell -Command \"Invoke-WebRequest -Uri '{}' -OutFile '{}'\"", url.replace('\'', "''"), dest.replace('\'', "''"))
+                        } else {
+                            format!("curl -fsSL '{}' -o '{}'", url.replace('\'', "'\"'\"'"), dest.replace('\'', "'\"'\"'"))
+                        };
+                        dispatch_and_wait_event(&state, &a, "SHELL_EXECUTE", json!({ "command": cmd }), &["shell_output", "command_result", "sys_error"], 15).await
+                    }
+                    Err(e) => e,
+                },
+                "set_volume" => match resolve_agent(&state, &auth, dev_arg) {
+                    Ok(a) => {
+                        let level = args.get("level").and_then(|v| v.as_u64()).unwrap_or(50).min(100);
+                        let mute = args.get("mute").and_then(|v| v.as_bool());
+                        if a.platform.eq_ignore_ascii_case("android") {
+                            dispatch_and_wait_event(&state, &a, "SET_VOLUME", json!({ "level": level, "mute": mute }), &["sys_ack", "sys_error"], 6).await
+                        } else {
+                            let cmd = if a.platform.to_lowercase().contains("mac") || a.platform.to_lowercase().contains("darwin") {
+                                match mute {
+                                    Some(m) => format!("osascript -e 'set volume output volume {} output muted {}'", level, m),
+                                    None => format!("osascript -e 'set volume output volume {}'", level),
+                                }
+                            } else if a.platform.to_lowercase().contains("win") {
+                                format!("powershell -Command \"$obj = New-Object -ComObject WScript.Shell; 1..50 | ForEach-Object {{ $obj.SendKeys([char]174) }}\"")
+                            } else {
+                                format!("amixer set Master {}% >/dev/null 2>&1 || pactl set-sink-volume @DEFAULT_SINK@ {}%", level, level)
+                            };
+                            dispatch_and_wait_event(&state, &a, "SHELL_EXECUTE", json!({ "command": cmd }), &["shell_output", "command_result", "sys_error"], 8).await
+                        }
+                    }
+                    Err(e) => e,
+                },
+                "power_control" => match resolve_agent(&state, &auth, dev_arg) {
+                    Ok(a) => {
+                        let act = args.get("action").and_then(|v| v.as_str()).unwrap_or("sleep").to_lowercase();
+                        let cmd = if a.platform.to_lowercase().contains("win") {
+                            match act.as_str() {
+                                "restart" => "shutdown /r /t 2",
+                                "shutdown" => "shutdown /s /t 2",
+                                _ => "rundll32.exe powrprof.dll,SetSuspendState 0,1,0",
+                            }
+                        } else if a.platform.to_lowercase().contains("mac") || a.platform.to_lowercase().contains("darwin") {
+                            match act.as_str() {
+                                "restart" => "osascript -e 'tell application \"System Events\" to restart'",
+                                "shutdown" => "osascript -e 'tell application \"System Events\" to shut down'",
+                                _ => "pmset sleepnow",
+                            }
+                        } else {
+                            match act.as_str() {
+                                "restart" => "systemctl reboot",
+                                "shutdown" => "systemctl poweroff",
+                                _ => "systemctl suspend",
+                            }
+                        };
+                        dispatch_and_wait_event(&state, &a, "SHELL_EXECUTE", json!({ "command": cmd }), &["shell_output", "command_result", "sys_error"], 8).await
+                    }
+                    Err(e) => e,
+                },
+                "vault_list_files" => {
+                    let parent = args.get("parentPath").and_then(|v| v.as_str()).unwrap_or("/");
+                    let rows = sqlx::query_as::<_, (Uuid, String, bool, i64, String, chrono::DateTime<chrono::Utc>)>(
+                        "SELECT id, name, is_dir, size_bytes, mime_type, updated_at
+                         FROM virtual_files WHERE user_id = $1 AND parent_path = $2 ORDER BY is_dir DESC, name ASC LIMIT 200",
+                    )
+                    .bind(auth.id)
+                    .bind(parent)
+                    .fetch_all(&state.db)
+                    .await
+                    .unwrap_or_default();
+                    let files: Vec<Value> = rows.into_iter().map(|(fid, name, is_dir, sz, mime, ts)| json!({ "id": fid, "name": name, "isDir": is_dir, "sizeBytes": sz, "mimeType": mime, "updatedAt": ts.to_rfc3339() })).collect();
+                    json!({ "content": [{ "type": "text", "text": json!({ "parentPath": parent, "files": files }).to_string() }] })
+                }
+                "vault_read_file" => {
+                    let fid = args.get("id").and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok());
+                    let storage_path: Option<String> = if let Some(u) = fid {
+                        sqlx::query_scalar("SELECT storage_path FROM virtual_files WHERE id = $1 AND user_id = $2 LIMIT 1")
+                            .bind(u)
+                            .bind(auth.id)
+                            .fetch_optional(&state.db)
+                            .await
+                            .ok()
+                            .flatten()
+                    } else {
+                        let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                        sqlx::query_scalar("SELECT storage_path FROM virtual_files WHERE user_id = $1 AND (parent_path || '/' || name = $2 OR name = $2) LIMIT 1")
+                            .bind(auth.id)
+                            .bind(p)
+                            .fetch_optional(&state.db)
+                            .await
+                            .ok()
+                            .flatten()
+                    };
+                    match storage_path {
+                        Some(sp) if !sp.is_empty() => match tokio::fs::read_to_string(&sp).await {
+                            Ok(txt) => json!({ "content": [{ "type": "text", "text": txt }] }),
+                            Err(e) => json!({ "isError": true, "content": [{ "type": "text", "text": format!("Failed to read vault file: {}", e) }] }),
+                        },
+                        _ => json!({ "isError": true, "content": [{ "type": "text", "text": "Vault file not found." }] }),
+                    }
+                }
+                "vault_write_file" => {
+                    let parent = args.get("parentPath").and_then(|v| v.as_str()).unwrap_or("/");
+                    let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("note.txt");
+                    let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
+                    let dir = format!("data/vault/{}", auth.id);
+                    let _ = tokio::fs::create_dir_all(&dir).await;
+                    let fid = Uuid::new_v4();
+                    let sp = format!("{}/{}_{}", dir, fid, name.replace('/', "_"));
+                    match tokio::fs::write(&sp, content.as_bytes()).await {
+                        Ok(_) => {
+                            let _ = sqlx::query(
+                                "INSERT INTO virtual_files (id, user_id, parent_path, name, is_dir, size_bytes, mime_type, storage_path)
+                                 VALUES ($1, $2, $3, $4, FALSE, $5, 'text/plain', $6)",
+                            )
+                            .bind(fid)
+                            .bind(auth.id)
+                            .bind(parent)
+                            .bind(name)
+                            .bind(content.len() as i64)
+                            .bind(&sp)
+                            .execute(&state.db)
+                            .await;
+                            json!({ "content": [{ "type": "text", "text": json!({ "saved": true, "id": fid, "parentPath": parent, "name": name, "bytes": content.len() }).to_string() }] })
+                        }
+                        Err(e) => json!({ "isError": true, "content": [{ "type": "text", "text": format!("Vault write failed: {}", e) }] }),
+                    }
+                }
                 "get_ui_elements" => match resolve_agent(&state, &auth, dev_arg) {
-                    Ok(a) => dispatch_and_wait_event(&state, &a, "GET_UI_ELEMENTS", json!({}), &["ui_tree", "ui_elements", "sys_error"], 6).await,
+                    Ok(a) => {
+                        if a.platform.eq_ignore_ascii_case("android") {
+                            dispatch_and_wait_event(&state, &a, "GET_UI_ELEMENTS", json!({}), &["ui_tree", "ui_elements", "sys_error"], 6).await
+                        } else {
+                            let cmd = if a.platform.to_lowercase().contains("win") {
+                                "powershell -Command \"Get-Process | Where-Object { $_.MainWindowTitle -ne '' } | Select-Object Id,ProcessName,MainWindowTitle\""
+                            } else if a.platform.to_lowercase().contains("mac") || a.platform.to_lowercase().contains("darwin") {
+                                "osascript -e 'tell application \"System Events\" to get {name, title of every window} of (every process whose visible is true)'"
+                            } else {
+                                "wmctrl -l 2>/dev/null || echo 'no-display'"
+                            };
+                            dispatch_and_wait_event(&state, &a, "SHELL_EXECUTE", json!({ "command": cmd }), &["shell_output", "command_result", "sys_error"], 6).await
+                        }
+                    }
                     Err(e) => e,
                 },
                 "launch_app" => match resolve_agent(&state, &auth, dev_arg) {
@@ -850,14 +1430,14 @@ async fn mcp_rpc(
                 "list_files" => match resolve_agent(&state, &auth, dev_arg) {
                     Ok(a) => {
                         let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("/");
-                        exec_file_action(&state, &a, "LIST_DIR", p, json!({})).await
+                        exec_file_action(&state, &a, "FILE_LIST_DIR", p, json!({})).await
                     }
                     Err(e) => e,
                 },
                 "read_file" => match resolve_agent(&state, &auth, dev_arg) {
                     Ok(a) => {
                         let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-                        exec_file_action(&state, &a, "READ_FILE", p, json!({})).await
+                        exec_file_action(&state, &a, "FILE_READ_TEXT", p, json!({})).await
                     }
                     Err(e) => e,
                 },
@@ -865,7 +1445,7 @@ async fn mcp_rpc(
                     Ok(a) => {
                         let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
                         let c = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
-                        exec_file_action(&state, &a, "WRITE_FILE", p, json!({ "content": c })).await
+                        exec_file_action(&state, &a, "FILE_WRITE_TEXT", p, json!({ "content": c })).await
                     }
                     Err(e) => e,
                 },
@@ -873,21 +1453,25 @@ async fn mcp_rpc(
                     Ok(a) => {
                         let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("/");
                         let q = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
-                        exec_file_action(&state, &a, "SEARCH_FILES", p, json!({ "query": q })).await
+                        exec_file_action(&state, &a, "FILE_SEARCH", p, json!({ "query": q })).await
                     }
                     Err(e) => e,
                 },
                 "create_directory" => match resolve_agent(&state, &auth, dev_arg) {
                     Ok(a) => {
-                        let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-                        exec_file_action(&state, &a, "MKDIR", p, json!({})).await
+                        let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("").trim_end_matches('/');
+                        let (parent, name) = match p.rsplit_once('/') {
+                            Some((dir, base)) if !base.is_empty() => (if dir.is_empty() { "/" } else { dir }, base),
+                            _ => ("/", p),
+                        };
+                        exec_file_action(&state, &a, "FILE_MKDIR", parent, json!({ "name": name })).await
                     }
                     Err(e) => e,
                 },
                 "delete_file" => match resolve_agent(&state, &auth, dev_arg) {
                     Ok(a) => {
                         let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-                        exec_file_action(&state, &a, "DELETE_FILE", p, json!({})).await
+                        exec_file_action(&state, &a, "FILE_DELETE", p, json!({})).await
                     }
                     Err(e) => e,
                 },
@@ -972,9 +1556,14 @@ async fn mcp_rpc(
                     }
                 }
                 _ => {
-                    logged_status = "error";
-                    json!({ "isError": true, "content": [{ "type": "text", "text": format!("Unknown tool: {}", tool_name) }] })
+                    if let Some(extra_res) = super::mcp_advanced::handle_extra_tool(&state, &auth, tool_name, &args, dev_arg).await {
+                        extra_res
+                    } else {
+                        logged_status = "error";
+                        json!({ "isError": true, "content": [{ "type": "text", "text": format!("Unknown tool: {}", tool_name) }] })
+                    }
                 }
+            }
             };
             if out.get("isError").and_then(|v| v.as_bool()) == Some(true) {
                 logged_status = "error";

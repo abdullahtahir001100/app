@@ -2209,7 +2209,7 @@ export default function SettingsPage() {
                       <div className="flex items-center justify-between">
                         <div>
                           <h3 className="text-sm font-semibold flex items-center gap-2">
-                            Autonomous AI Auto-Pilot (Microsoft UFO + OpenClaw)
+                            Autonomous AI Auto-Pilot
                             <Badge variant="secondary" className="text-[10px] bg-purple-500/10 text-purple-600 font-mono">
                               Hybrid Turbo
                             </Badge>
@@ -2250,8 +2250,8 @@ export default function SettingsPage() {
                                   : "border-border bg-card text-muted-foreground"
                               }`}
                             >
-                              <span className="block font-medium">Hybrid Turbo (UFO)</span>
-                              <span className="text-[10px] text-muted-foreground">Office COM + Sub-2s speed</span>
+                              <span className="block font-medium">Hybrid Turbo</span>
+                              <span className="text-[10px] text-muted-foreground">Fast native + script execution</span>
                             </button>
                             <button
                               type="button"
@@ -2262,7 +2262,7 @@ export default function SettingsPage() {
                                   : "border-border bg-card text-muted-foreground"
                               }`}
                             >
-                              <span className="block font-medium">Pure Vision (OpenClaw)</span>
+                              <span className="block font-medium">Pure Vision</span>
                               <span className="text-[10px] text-muted-foreground">Coordinates + mouse click</span>
                             </button>
                           </div>

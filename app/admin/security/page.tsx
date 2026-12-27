@@ -1541,7 +1541,7 @@ export default function AdminSecurityPage() {
                 <div>
                   <h2 className="text-xl font-display mb-1">API Integrations & Keys by User</h2>
                   <p className="text-sm text-muted-foreground">
-                    Active overview of users who have configured API keys, OpenClaw Agent tokens, Cloudinary, and Multi-LLM Gateways.
+                    Active overview of users who have configured API keys, MCP tokens, Cloudinary, and Multi-LLM Gateways.
                   </p>
                 </div>
                 <Button
