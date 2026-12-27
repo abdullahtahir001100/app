@@ -8,7 +8,7 @@ if (!process.env.NODE_ENV) {
 }
 
 const express = require('express');
-const http = require('http');
+//const http = require('http');
 const cookieParser = require('cookie-parser');
 require('dotenv').config();
 
@@ -295,7 +295,7 @@ nextApp.prepare().then(() => {
             });
         }
 
-        const os = require('os');
+        const osi = require('os');
         const interfaces = os.networkInterfaces();
         for (const name of Object.keys(interfaces)) {
             for (const iface of interfaces[name]) {
