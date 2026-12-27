@@ -6,7 +6,7 @@ import android.provider.Settings
 
 object AgentPrefs {
     private const val FILE = "zenvora_agent"
-    const val DEFAULT_API_URL = "https://www.zenvora.abdullahtahir.me"
+    const val DEFAULT_API_URL = AppConfig.SERVER_URL
 
     private const val KEY_API = "api_url"
     private const val KEY_GATEWAY = "gateway_url"

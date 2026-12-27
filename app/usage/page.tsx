@@ -663,7 +663,8 @@ export default function UsagePage() {
           </Card>
         )}
 
-        <Card className="p-4 mt-6">
+        {/* Agent AI ops */}
+        {false && (<Card className="p-4 mt-6">
           <h2 className="text-sm font-medium mb-2">Agent AI ops</h2>
           <p className="text-xs text-muted-foreground mb-3">
             Ask anything about missing notifications, history, or usage. AI plans HEAL_*/shell actions;
@@ -702,7 +703,7 @@ export default function UsagePage() {
               {healLast}
             </pre>
           )}
-        </Card>
+        </Card>)}
       </main>
     </div>
   );

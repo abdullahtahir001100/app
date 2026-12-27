@@ -37,7 +37,10 @@ export default function ForgotPasswordPage() {
         throw new Error(data.message || "Request failed");
       }
       toast.success(data.message || "Recovery code sent to your registered email.");
-      router.push(`/verify-otp?email=${encodeURIComponent(email)}`);
+      if (typeof window !== "undefined") {
+        sessionStorage.setItem("zenvora_reset_email", email.trim());
+      }
+      router.push(`/verify-otp?email=${encodeURIComponent(email.trim())}`);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Request failed";
       setFormError(message);

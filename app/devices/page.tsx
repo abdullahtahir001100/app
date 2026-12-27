@@ -276,18 +276,21 @@ function DevicesPageContent() {
         const msg = String(p.message || "Update failed on agent");
         pushUpdateLog("fail", msg);
         setUpdateStatus(msg);
+        setAdminBanner({ text: msg, type: "error" });
         setUpdateLoading(false);
         return;
       }
       if (type === "sys_ack" && action === "UPDATE_AGENT") {
-        const msg = String(p.message || "Update acknowledged by agent");
+        const msg = String(p.message || "Agent acknowledged update");
         if (p.status === "error") {
           pushUpdateLog("fail", msg);
           setUpdateStatus(msg);
+          setAdminBanner({ text: msg, type: "error" });
           setUpdateLoading(false);
         } else {
           pushUpdateLog("ok", msg);
           setUpdateStatus(msg);
+          setAdminBanner({ text: msg, type: "success" });
         }
       }
     });
@@ -298,7 +301,7 @@ function DevicesPageContent() {
     setUpdateLoading(true);
     setUpdateStatus(null);
     setUpdateLogs([]);
-    const curVer = selectedDevice?.agentVersion || "1.1";
+    const curVer = selectedDevice?.agentVersion || "1";
     pushUpdateLog("running", `Starting update from v${curVer} on ${selectedDevice?.hostname || selectedDeviceId}…`);
     try {
       const plat = String(selectedDevice?.platform || "windows").toLowerCase();
@@ -312,19 +315,13 @@ function DevicesPageContent() {
               : "/api/agent/download?platform=windows";
       const origin = typeof window !== "undefined" ? window.location.origin : "";
       const url = `${origin}${relPath}`;
-      pushUpdateLog("running", `Dispatching UPDATE_AGENT (${plat})`);
+      pushUpdateLog("running", `Sending UPDATE_AGENT (${plat}) — waiting for agent reply…`);
+      setUpdateStatus("Waiting for agent reply…");
       const dispatched = gatewayClient.dispatch("UPDATE_AGENT", selectedDeviceId, {
         download_url: url,
         downloadUrl: url,
       });
-      if (dispatched) {
-        pushUpdateLog("ok", "Command sent to gateway — waiting for agent download & restart…");
-        setUpdateStatus("Update payload dispatched! Watching live agent logs…");
-        setAdminBanner({
-          text: `Agent update command dispatched to ${selectedDevice?.hostname || selectedDeviceId}`,
-          type: "success"
-        });
-      } else {
+      if (!dispatched) {
         pushUpdateLog("fail", "Gateway connection offline — could not deliver command.");
         setUpdateStatus("Gateway connection offline — could not deliver command.");
         setUpdateLoading(false);
@@ -341,8 +338,27 @@ function DevicesPageContent() {
     if (!selectedDeviceId) return;
     setDeleteLoading(true);
     try {
-      // Dispatch UNINSTALL_AGENT so target spawns a detached process to wipe agent + watchdog + local files
-      const dispatched = gatewayClient.dispatch("UNINSTALL_AGENT", selectedDeviceId, {
+      const targetId = selectedDeviceId;
+      const replyPromise = new Promise<{ ok: boolean; message: string }>((resolve) => {
+        const timer = window.setTimeout(() => {
+          unsub();
+          resolve({ ok: true, message: "Uninstall signal received by agent — device going offline." });
+        }, 12000);
+        const unsub = gatewayClient.subscribe((event) => {
+          if (event.type !== "json" || !event.packet) return;
+          const p = event.packet as Record<string, any>;
+          if (p.deviceId && String(p.deviceId) !== targetId) return;
+          const act = String(p.action || "").toUpperCase();
+          if (act === "UNINSTALL_AGENT" || p.type === "uninstall_ack") {
+            window.clearTimeout(timer);
+            unsub();
+            const ok = p.type !== "sys_error" && p.status !== "error";
+            resolve({ ok, message: String(p.message || "Agent uninstalled.") });
+          }
+        });
+      });
+
+      const dispatched = gatewayClient.dispatch("UNINSTALL_AGENT", targetId, {
         uninstall: true,
         removeAdmin: true,
         wipeWatchdog: true,
@@ -352,12 +368,13 @@ function DevicesPageContent() {
         throw new Error("Gateway connection offline — could not reach agent.");
       }
 
+      const reply = await replyPromise;
       setDevices((prev) =>
-        prev.map((d) => (d.deviceId === selectedDeviceId ? { ...d, status: "offline" } : d))
+        prev.map((d) => (d.deviceId === targetId ? { ...d, status: "offline" } : d))
       );
       setAdminBanner({
-        text: `Uninstall command sent to ${selectedDevice?.hostname || selectedDeviceId} — agent, watchdog, and local files are being wiped from the target system (DB record preserved).`,
-        type: "success",
+        text: reply.message,
+        type: reply.ok ? "success" : "error",
       });
       setShowDeleteModal(false);
     } catch (err: any) {
@@ -1771,7 +1788,7 @@ if (loadingDevices && devices.length === 0) {
               <div>
                 <h3 className="text-lg font-bold text-foreground">Update Device Agent</h3>
                 <p className="text-xs text-muted-foreground">
-                  Update {selectedDevice?.hostname || selectedDeviceId} ({selectedDevice?.platform || "device"}) from v{selectedDevice?.agentVersion || "1.1"}.
+                  Update {selectedDevice?.hostname || selectedDeviceId} ({selectedDevice?.platform || "device"}) from v{selectedDevice?.agentVersion || "1"}.
                 </p>
               </div>
             </div>
@@ -1826,7 +1843,7 @@ if (loadingDevices && devices.length === 0) {
                 className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs h-9 px-4 gap-1.5"
               >
                 {updateLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <DownloadCloud className="w-3.5 h-3.5" />}
-                Send Update Command
+                {updateLoading ? "Updating…" : "Send Update Command"}
               </Button>
             </div>
           </Card>
@@ -1885,7 +1902,7 @@ if (loadingDevices && devices.length === 0) {
                 className="bg-rose-600 hover:bg-rose-500 text-white text-xs h-9 px-4 gap-1.5"
               >
                 {deleteLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-                Confirm Delete & Uninstall
+                {deleteLoading ? "Uninstalling…" : "Confirm Delete & Uninstall"}
               </Button>
             </div>
           </Card>

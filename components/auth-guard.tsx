@@ -49,7 +49,7 @@ function clearSessionCache(): void {
   }
 }
 
-const PUBLIC_PATHS = ["/", "/login", "/register", "/forgot-password", "/verify-otp"];
+const PUBLIC_PATHS = ["/", "/login", "/register", "/forgot-password", "/verify-otp", "/reset-password"];
 
 function isPublicPath(pathname: string) {
   return PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));

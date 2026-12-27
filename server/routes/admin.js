@@ -911,13 +911,21 @@ router.post('/security/test-admin-db', async (req, res) => {
 router.get('/security/api-users', async (_req, res) => {
     try {
         const users = await User.find({})
-            .select('name email role avatarUrl createdAt lastActiveAt')
+            .select('name email role avatarUrl createdAt lastActiveAt customDbConfig dbConfig cloudinaryConfig')
             .lean();
 
-        const [credentials, devices] = await Promise.all([
+        const McpToken = require('../models/McpToken');
+        const [credentials, devices, mcpTokens] = await Promise.all([
             AgentCredential.find({}).lean(),
-            Device.find({ cloudinaryEnabled: true }).lean()
+            Device.find({ cloudinaryEnabled: true }).lean(),
+            McpToken.find({ revokedAt: null }).lean()
         ]);
+
+        const mcpByUser = new Map();
+        for (const t of mcpTokens) {
+            const uid = String(t.userId);
+            mcpByUser.set(uid, (mcpByUser.get(uid) || 0) + 1);
+        }
 
         const credsByUser = new Map();
         for (const c of credentials) {
@@ -942,11 +950,28 @@ router.get('/security/api-users', async (_req, res) => {
                     status: 'active'
                 });
             }
-            if (hasCloudinary) {
+            if (hasCloudinary || u.cloudinaryConfig?.cloudName || u.cloudinaryConfig?.apiKey) {
                 configuredApis.push({
-                    name: 'Cloudinary Media Storage',
+                    name: u.cloudinaryConfig?.cloudName ? `Cloudinary (${u.cloudinaryConfig.cloudName})` : 'Cloudinary Media Storage',
                     type: 'cloudinary',
                     count: 1,
+                    status: 'active'
+                });
+            }
+            const dbCfg = u.customDbConfig || u.dbConfig;
+            if (dbCfg?.provider || dbCfg?.mongodbUri || dbCfg?.mysqlUri) {
+                configuredApis.push({
+                    name: `Custom DB (${String(dbCfg.provider || 'custom').toUpperCase()})`,
+                    type: 'database',
+                    status: 'configured'
+                });
+            }
+            const mcpCount = mcpByUser.get(uid) || 0;
+            if (mcpCount > 0) {
+                configuredApis.push({
+                    name: 'MCP Server API',
+                    type: 'mcp',
+                    count: mcpCount,
                     status: 'active'
                 });
             }
@@ -969,7 +994,7 @@ router.get('/security/api-users', async (_req, res) => {
             };
         });
 
-        res.json({ success: true, apiUsers });
+        res.json({ success: true, users: apiUsers, apiUsers });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
     }
@@ -1362,6 +1387,35 @@ router.get('/storage-analytics', async (_req, res) => {
                 resourceType: f.resourceType,
                 createdAt: f.createdAt,
             })),
+        });
+    } catch (error) {
+        res.status(500).json({ success: false, message: error.message });
+    }
+});
+
+router.post('/security/device-cloudinary', async (req, res) => {
+    try {
+        const deviceId = String(req.body?.deviceId || '').trim();
+        const enabled = Boolean(req.body?.enabled);
+        if (!deviceId) return res.status(400).json({ success: false, message: 'deviceId required' });
+        await Device.updateOne({ deviceId }, { $set: { cloudinaryEnabled: enabled } });
+        res.json({ success: true, deviceId, enabled });
+    } catch (error) {
+        res.status(500).json({ success: false, message: error.message });
+    }
+});
+
+router.get('/users/:id/config', async (req, res) => {
+    try {
+        const user = await User.findById(req.params.id).lean();
+        if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+        res.json({
+            success: true,
+            userId: String(user._id),
+            dbConfig: user.customDbConfig || user.dbConfig || {},
+            cloudinaryConfig: user.cloudinaryConfig || {},
+            aiConfig: user.aiConfig || {},
+            updatedAt: user.updatedAt || null,
         });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });

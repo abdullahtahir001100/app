@@ -35,6 +35,8 @@ const liveLogBus = require('./server/services/liveLogBus');
 const { startLiveLogFanout } = require('./server/services/liveLogFanout');
 
 const PORT = process.env.PORT || 3000;
+const BACKEND_ENGINE = String(process.env.BACKEND_ENGINE || 'node').trim().toLowerCase();
+const RUST_BACKEND_URL = String(process.env.RUST_BACKEND_URL || 'http://127.0.0.1:3001').trim();
 
 nextApp.prepare().then(() => {
     const app = express();
@@ -43,6 +45,72 @@ nextApp.prepare().then(() => {
 
     const server = http.createServer(app);
     const nextUpgradeHandler = nextApp.getUpgradeHandler();
+
+    if (BACKEND_ENGINE === 'rust') {
+        const net = require('net');
+        const target = new URL(RUST_BACKEND_URL);
+        const targetPort = Number(target.port) || (target.protocol === 'https:' ? 443 : 80);
+        const targetHost = target.hostname;
+
+        console.log(`> Backend Engine : RUST (${RUST_BACKEND_URL})`);
+
+        app.use((req, res, next) => {
+            const isMcpApi = req.path === '/mcp' || req.path.startsWith('/mcp/');
+            if (!req.path.startsWith('/api') && !isMcpApi && !req.path.startsWith('/r/')) {
+                return next();
+            }
+            const proxyReq = http.request(
+                {
+                    hostname: targetHost,
+                    port: targetPort,
+                    path: req.originalUrl,
+                    method: req.method,
+                    headers: { ...req.headers, host: target.host },
+                },
+                (proxyRes) => {
+                    res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
+                    proxyRes.pipe(res, { end: true });
+                }
+            );
+            proxyReq.on('error', (err) => {
+                if (!res.headersSent) {
+                    res.status(502).json({ success: false, message: `Rust backend unreachable: ${err.message}` });
+                }
+            });
+            req.pipe(proxyReq, { end: true });
+        });
+
+        server.on('upgrade', (req, socket, head) => {
+            const urlPath = String(req.url || '').split('?')[0];
+            if (urlPath === '/ws/gateway' || urlPath === '/ws/media') {
+                socket.setNoDelay(true);
+                const upstream = net.connect(targetPort, targetHost, () => {
+                    upstream.setNoDelay(true);
+                    let raw = `${req.method} ${req.url} HTTP/${req.httpVersion}\r\n`;
+                    for (const [k, v] of Object.entries(req.headers)) {
+                        raw += `${k}: ${Array.isArray(v) ? v.join(', ') : v}\r\n`;
+                    }
+                    raw += '\r\n';
+                    upstream.write(raw);
+                    if (head && head.length) upstream.write(head);
+                    socket.pipe(upstream);
+                    upstream.pipe(socket);
+                });
+                upstream.on('error', () => socket.destroy());
+                socket.on('error', () => upstream.destroy());
+            } else {
+                nextUpgradeHandler(req, socket, head);
+            }
+        });
+
+        app.use((req, res) => nextHandler(req, res));
+        server.listen(PORT, '0.0.0.0', () => {
+            console.log(`> Server running on port ${PORT} (Next UI -> Rust Backend)`);
+        });
+        return;
+    }
+
+    console.log(`> Backend Engine : NODE (port ${PORT})`);
 
     // Ultra-fast liveness — registered first, never waits on Mongo.
     app.get('/api/health', (_req, res) => {
@@ -208,6 +276,24 @@ nextApp.prepare().then(() => {
             message: `HTTP listening on :${PORT}`,
         });
         console.log(`> Server running on port ${PORT}`);
+
+        const mirrorPort = Number(process.env.NODE_MIRROR_PORT || 0);
+        if (mirrorPort > 0 && mirrorPort !== Number(PORT)) {
+            const net = require('net');
+            const mirror = net.createServer((client) => {
+                client.setNoDelay(true);
+                const upstream = net.connect(Number(PORT), '127.0.0.1', () => {
+                    upstream.setNoDelay(true);
+                    client.pipe(upstream);
+                    upstream.pipe(client);
+                });
+                upstream.on('error', () => client.destroy());
+                client.on('error', () => upstream.destroy());
+            });
+            mirror.listen(mirrorPort, '0.0.0.0', () => {
+                console.log(`> Node Mirror : port ${mirrorPort} -> ${PORT}`);
+            });
+        }
 
         const os = require('os');
         const interfaces = os.networkInterfaces();

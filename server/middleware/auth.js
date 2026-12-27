@@ -52,6 +52,7 @@ function isPublicApiRoute(pathname = "") {
         "/api/auth/register",
         "/api/auth/logout",
         "/api/auth/forgot-password",
+        "/api/auth/verify-otp",
         "/api/auth/reset-password",
         "/api/auth/google",
         "/api/virtual-files/share",

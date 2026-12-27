@@ -941,6 +941,16 @@ export default function CameraPage() {
     } catch {
       // ignore storage errors
     }
+    // Safety re-dispatch in case hardware open/release was racing on the agent
+    window.setTimeout(() => {
+      try {
+        if (sessionStorage.getItem("zenvora_camera_streaming") === "0") {
+          gatewayClient.dispatch("STOP_STREAM", target, {});
+        }
+      } catch {
+        // ignore
+      }
+    }, 450);
     setCommandStatus("Camera turned off.");
   };
 

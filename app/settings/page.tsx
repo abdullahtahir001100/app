@@ -1037,9 +1037,7 @@ export default function SettingsPage() {
               >
                 <Cpu className="w-4 h-4" />
                 AI Engine & Binding
-                {!aiAccess.allowed && !aiAccess.loading && (
-                  <Lock className="w-3 h-3 text-amber-500 shrink-0" />
-                )}
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 font-semibold">Soon</span>
               </button>
 
               <button
@@ -1051,6 +1049,7 @@ export default function SettingsPage() {
               >
                 <Activity className="w-4 h-4" />
                 Diagnostics & Auto-Recovery
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 font-semibold">Soon</span>
               </button>
             </div>
 
@@ -1978,6 +1977,19 @@ export default function SettingsPage() {
 
             {/* Tab 4: AI Providers & Agent AI Binding */}
             {activeTab === "ai" && (
+              <div className="p-10 rounded-xl border border-dashed border-border bg-card/40 text-center space-y-3">
+                <Cpu className="w-10 h-10 text-purple-500 mx-auto opacity-80" />
+                <div className="inline-block text-[11px] font-mono uppercase tracking-wider px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-500 font-semibold">
+                  Coming Soon
+                </div>
+                <h2 className="text-xl font-display tracking-tight">AI Engine & Binding</h2>
+                <p className="text-sm text-muted-foreground max-w-md mx-auto">
+                  Multi-provider AI engine configuration and autonomous agent binding are coming soon.
+                </p>
+              </div>
+            )}
+
+            {false && (
               !aiAccess.allowed && !aiAccess.loading ? (
                 <PremiumGate
                   featureKey="settings.ai"
@@ -2328,6 +2340,19 @@ export default function SettingsPage() {
 
             {/* Tab 5: Diagnostics & Auto-Recovery */}
             {activeTab === "diagnostics" && (
+              <div className="p-10 rounded-xl border border-dashed border-border bg-card/40 text-center space-y-3">
+                <Activity className="w-10 h-10 text-emerald-500 mx-auto opacity-80" />
+                <div className="inline-block text-[11px] font-mono uppercase tracking-wider px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-500 font-semibold">
+                  Coming Soon
+                </div>
+                <h2 className="text-xl font-display tracking-tight">Diagnostics & Auto-Recovery</h2>
+                <p className="text-sm text-muted-foreground max-w-md mx-auto">
+                  System diagnostics, permission auditing, and auto-recovery tools are coming soon.
+                </p>
+              </div>
+            )}
+
+            {false && (
               <div className="space-y-8">
                 <section className="space-y-6">
                   <div>

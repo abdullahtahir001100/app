@@ -44,24 +44,24 @@ type StreamQuality = "fast" | "high" | "ultra" | "medium" | "saver" | "low";
 function buildQualityPayload(quality: StreamQuality, target_fps: number) {
   switch (quality) {
     case "fast":
-      return { quality: "fast", max_width: 1280, jpeg_quality: 58, target_fps: target_fps || 60 };
+      return { quality: "fast", max_width: 1920, jpeg_quality: 78, target_fps: target_fps || 60 };
     case "high":
-      return { quality: "high", max_width: 1600, jpeg_quality: 72, target_fps: target_fps || 45 };
+      return { quality: "high", max_width: 1920, jpeg_quality: 85, target_fps: target_fps || 45 };
     case "ultra":
-      return { quality: "ultra", max_width: 1920, jpeg_quality: 84, target_fps: target_fps || 30 };
+      return { quality: "ultra", max_width: 2560, jpeg_quality: 90, target_fps: target_fps || 30 };
     case "medium":
-      return { quality: "medium", max_width: 1280, jpeg_quality: 62, target_fps: target_fps || 30 };
+      return { quality: "medium", max_width: 1440, jpeg_quality: 70, target_fps: target_fps || 30 };
     case "saver":
     case "low":
     default:
-      return { quality: "saver", max_width: 960, jpeg_quality: 50, target_fps: target_fps || 20 };
+      return { quality: "saver", max_width: 960, jpeg_quality: 55, target_fps: target_fps || 20 };
   }
 }
 
 const QUALITY_OPTIONS: { value: StreamQuality; label: string; hint: string; recommended?: boolean }[] = [
-  { value: "fast", label: "⚡ Ultra Smooth (60 FPS)", hint: "720p · 60 FPS (Zero-Lag Butter Motion)", recommended: true },
-  { value: "high", label: "Crisp Video ⭐", hint: "1600px · 45 FPS (HQ Clean Text)" },
-  { value: "ultra", label: "Studio Ultra", hint: "1080p · Lossless High-Res" },
+  { value: "fast", label: "⚡ Ultra Smooth (60 FPS)", hint: "1080p · 60 FPS (Crisp & Butter Motion)", recommended: true },
+  { value: "high", label: "Crisp Video ⭐", hint: "1080p · 45 FPS (HQ Clean Text)" },
+  { value: "ultra", label: "Studio Ultra", hint: "1440p+ · Lossless High-Res" },
   { value: "saver", label: "Low Bandwidth", hint: "960px · Light Net" },
 ];
 
@@ -402,6 +402,27 @@ export default function ScreenPage() {
       // ignore
     }
     setCommandStatus("Remote desktop stopped.");
+  }, [dispatchControl, resetPreview, refreshDevices]);
+
+  const isAndroidDevice = useMemo(() => {
+    const dev = (deviceOptions as any[])?.find((d) => d.value === selectedDevice);
+    return (
+      String(dev?.platform || "").toLowerCase() === "android" ||
+      String(selectedDevice || "").toUpperCase().startsWith("AND-")
+    );
+  }, [deviceOptions, selectedDevice]);
+
+  const hardStopStream = useCallback(() => {
+    dispatchControl("HARD_STOP_SCREEN_STREAM", { hard: true });
+    resetPreview();
+    setIsStreaming(false);
+    void refreshDevices(true);
+    try {
+      sessionStorage.setItem("zenvora_screen_streaming", "0");
+    } catch {
+      // ignore
+    }
+    setCommandStatus("Hard stopped — MediaProjection released (next Connect will request permission).");
   }, [dispatchControl, resetPreview, refreshDevices]);
 
   // If media socket comes back while user still wants stream, nudge agent once.
@@ -820,6 +841,18 @@ export default function ScreenPage() {
               >
                 <X className="h-3.5 w-3.5" /> Stop
               </Button>
+              {isAndroidDevice && (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={!canControl}
+                  onClick={hardStopStream}
+                  title="Release Android Screen Cast permission completely (next Connect will ask permission again)"
+                  className="gap-1.5"
+                >
+                  <Power className="h-3.5 w-3.5" /> Hard Stop
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant={controlEnabled ? "default" : "outline"}
@@ -1109,10 +1142,10 @@ export default function ScreenPage() {
                     className="w-full justify-start border-border"
                     onClick={() => {
                       resetPreview();
-                      dispatchControl("START_SCREEN_STREAM", {
-                        quality: streamQualityRef.current,
-                        target_fps: streamFpsRef.current,
-                      });
+                      dispatchControl(
+                        "START_SCREEN_STREAM",
+                        buildQualityPayload(streamQualityRef.current, streamFpsRef.current)
+                      );
                     }}
                   >
                     <RefreshCw className="h-3.5 w-3.5 mr-2" /> Refresh Stream

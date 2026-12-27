@@ -254,7 +254,7 @@ export default function UserMcpPage() {
                     const isExpired =
                       !isDeactivated && t.expiresAt && new Date(t.expiresAt).getTime() < Date.now();
                     const isCopied = copiedRowId === t.id;
-                    const displayKey = t.token || `${t.prefix}••••••••`;
+                    const displayKey = t.token || (t.prefix ? `${t.prefix}••••••••` : "zmcp_••••••••");
                     return (
                       <tr
                         key={t.id}

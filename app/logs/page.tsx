@@ -171,7 +171,26 @@ export default function LogsPage() {
             : [];
         const incremental = Boolean(msg.incremental);
 
-        if (cmd === "SEARCH_BROWSER_HISTORY" || cmd === "FETCH_BROWSER_HISTORY" || msg.type === "history_telemetry") {
+        if (cmd === "FETCH_APP_HISTORY") {
+          if (entries.length > 0) {
+            setAppHistory((prev) => {
+              if (!incremental) return entries as AppEntry[];
+              const keyOf = (e: any) =>
+                `${String(e.appName || e.app_name || "").trim().toLowerCase()}|${String(e.windowsUser || "").trim().toLowerCase()}`;
+              const map = new Map<string, AppEntry>();
+              for (const entry of entries as AppEntry[]) {
+                const k = keyOf(entry);
+                if (!map.has(k)) map.set(k, entry);
+              }
+              for (const entry of prev) {
+                const k = keyOf(entry);
+                if (!map.has(k)) map.set(k, entry);
+              }
+              return Array.from(map.values()).slice(0, 500);
+            });
+          }
+          setLoading(false);
+        } else if (cmd === "SEARCH_BROWSER_HISTORY" || cmd === "FETCH_BROWSER_HISTORY" || msg.type === "history_telemetry") {
           if (!incremental || cmd === "SEARCH_BROWSER_HISTORY") {
             setBrowserHistory(entries as BrowserEntry[]);
             setLoading(false);
@@ -180,43 +199,71 @@ export default function LogsPage() {
           if (entries.length > 0) {
             setBrowserHistory((prev) => {
               const keyOf = (e: any) =>
-                `${e?.url || ""}|${e?.visitTime || e?.visit_time || ""}|${e?.browser || ""}|${e?.windowsUser || e?.windows_user || ""}|${e?.browserProfile || e?.browser_profile || ""}`;
-              const seen = new Set(prev.map(keyOf));
-              const merged = [...prev];
+                `${String(e?.url || "").trim()}|${String(e?.browser || "").trim().toLowerCase()}|${String(e?.browserProfile || e?.browser_profile || "").trim()}`;
+              const map = new Map<string, BrowserEntry>();
               for (const entry of entries as BrowserEntry[]) {
                 const k = keyOf(entry);
-                if (!seen.has(k)) {
-                  seen.add(k);
-                  merged.unshift(entry);
-                }
+                if (!map.has(k)) map.set(k, entry);
               }
-              return merged.slice(0, 500);
+              for (const entry of prev) {
+                const k = keyOf(entry);
+                if (!map.has(k)) map.set(k, entry);
+              }
+              return Array.from(map.values()).slice(0, 500);
             });
             setLoading(false);
           }
-        } else if (cmd === "FETCH_APP_HISTORY" && entries.length > 0) {
-          setAppHistory((prev) => {
-            if (!incremental) return entries as AppEntry[];
-            const keyOf = (e: any) => `${e.appName || e.app_name}|${e.lastOpened || e.last_opened}|${e.windowsUser || ""}`;
-            const seen = new Set(prev.map(keyOf));
-            const merged = [...prev];
-            for (const entry of entries as AppEntry[]) {
-              const k = keyOf(entry);
-              if (!seen.has(k)) {
-                seen.add(k);
-                merged.unshift(entry);
-              }
-            }
-            return merged.slice(0, 500);
-          });
-          setLoading(false);
         } else if (msg.command === "FETCH_SYSTEM_NOTIFICATIONS") {
           setLoading(false);
         }
       }
 
       if (msg.type === "activity_telemetry" && msg.log) {
-        setLiveActivityLogs((prev) => [msg.log as ActivityLog, ...prev].slice(0, 200));
+        const incoming = msg.log as ActivityLog;
+        if (incoming.action === "app_session" || incoming.action === "browser_session") return;
+        setLiveActivityLogs((prev) => {
+          const head = prev[0];
+          if (
+            head &&
+            head.action === incoming.action &&
+            (head.appName || "") === (incoming.appName || "") &&
+            (head.windowTitle || "") === (incoming.windowTitle || "") &&
+            (head.details || "") === (incoming.details || "")
+          ) {
+            return [{ ...head, createdAt: incoming.createdAt }, ...prev.slice(1)];
+          }
+          return [incoming, ...prev].slice(0, 200);
+        });
+      } else if (msg.type === "activity_log") {
+        const act = String(msg.action || "activity");
+        if (act === "app_session" || act === "browser_session") return;
+        const meta = (msg.metadata as Record<string, unknown>) || {};
+        const fallbackLog: ActivityLog = {
+          _id: `live-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          action: act,
+          category: String(msg.category || "system"),
+          device: String(msg.device || msg.deviceId || ""),
+          appName: String(meta.appName || meta.app || msg.appName || ""),
+          processName: String(meta.processName || meta.process || msg.processName || ""),
+          windowTitle: String(meta.windowTitle || meta.title || msg.windowTitle || ""),
+          executablePath: String(meta.executablePath || meta.path || msg.executablePath || ""),
+          createdAt: String(msg.createdAt || new Date().toISOString()),
+          status: String(msg.status || "success"),
+          details: String(msg.details || ""),
+        };
+        setLiveActivityLogs((prev) => {
+          const head = prev[0];
+          if (
+            head &&
+            head.action === fallbackLog.action &&
+            (head.appName || "") === (fallbackLog.appName || "") &&
+            (head.windowTitle || "") === (fallbackLog.windowTitle || "") &&
+            (head.details || "") === (fallbackLog.details || "")
+          ) {
+            return [{ ...head, createdAt: fallbackLog.createdAt }, ...prev.slice(1)];
+          }
+          return [fallbackLog, ...prev].slice(0, 200);
+        });
       }
     });
   }, [subscribe, selectedDevice]);
@@ -244,6 +291,9 @@ export default function LogsPage() {
           const data = await res.json();
           if (!cancelled && data.success) setBrowserHistory(data.history || []);
         } else if (activeTab === "apps") {
+          if (sendCommand) {
+            sendCommand(selectedDevice, "FETCH_APP_HISTORY");
+          }
           const res = await fetch(`/api/logs/app-history?limit=${limit}&deviceId=${encodeURIComponent(selectedDevice)}`, {
             credentials: "include",
             cache: "no-store",

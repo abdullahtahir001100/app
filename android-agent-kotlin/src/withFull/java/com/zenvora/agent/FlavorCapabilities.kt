@@ -89,6 +89,12 @@ object FlavorCapabilities {
             }
             "STOP_SCREEN_STREAM" -> {
                 pendingScreenStart = false
+                screen.stopCapture()
+                // Keep FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION active so Android 14+ does not revoke MediaProjection on pause
+                onReply(screenAck(screen, action))
+            }
+            "HARD_STOP_SCREEN_STREAM" -> {
+                pendingScreenStart = false
                 screen.release()
                 onMediaControl("screen", false)
                 onReply(screenAck(screen, action))

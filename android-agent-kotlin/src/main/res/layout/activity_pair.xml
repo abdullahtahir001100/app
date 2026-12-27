@@ -19,7 +19,8 @@
             android:layout_width="92dp"
             android:layout_height="92dp"
             android:contentDescription="@string/app_name"
-            android:src="@drawable/ic_zenvora_rings" />
+            android:src="@drawable/ic_zenvora_rings"
+            android:tint="#059669" />
 
         <TextView
             android:id="@+id/pairTitle"

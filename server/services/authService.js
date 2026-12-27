@@ -660,7 +660,7 @@ async function requestPasswordReset(email) {
     return generic;
 }
 
-async function verifyPasswordResetOtp(email, otp) {
+async function verifyPasswordResetOtp(email, otp, { consume = true } = {}) {
     const normalized = String(email || '').trim().toLowerCase();
     const user = isMysql()
         ? await getMysqlAdapter().findUserByEmail(normalized)
@@ -684,16 +684,18 @@ async function verifyPasswordResetOtp(email, otp) {
         throw error;
     }
 
-    if (isMysql()) {
-        await getMysqlAdapter().updateUser(user._id || user.id, {
-            passwordResetOtpHash: '',
-            passwordResetOtpExpiresAt: null
-        });
-    } else {
-        await User.findByIdAndUpdate(user._id, {
-            passwordResetOtpHash: '',
-            passwordResetOtpExpiresAt: null
-        });
+    if (consume) {
+        if (isMysql()) {
+            await getMysqlAdapter().updateUser(user._id || user.id, {
+                passwordResetOtpHash: '',
+                passwordResetOtpExpiresAt: null
+            });
+        } else {
+            await User.findByIdAndUpdate(user._id, {
+                passwordResetOtpHash: '',
+                passwordResetOtpExpiresAt: null
+            });
+        }
     }
 
     return user;

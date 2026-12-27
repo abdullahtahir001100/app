@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AuthLayout } from "@/components/auth-layout";
-import { Lock, Eye, EyeOff, CheckCircle2, AlertCircle, KeyRound, ArrowRight } from "lucide-react";
+import { Lock, Eye, EyeOff, CheckCircle2, AlertCircle, ArrowRight } from "lucide-react";
 import { toast } from "sonner";
 
 export default function ResetPasswordPage() {
@@ -24,8 +24,8 @@ function ResetPasswordContent() {
   const urlEmail = searchParams.get("email") || "";
   const urlOtp = searchParams.get("otp") || "";
 
-  const [email, setEmail] = useState(urlEmail);
-  const [otp, setOtp] = useState(urlOtp);
+  const email = urlEmail;
+  const otp = urlOtp;
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -119,7 +119,7 @@ function ResetPasswordContent() {
   return (
     <AuthLayout
       title="Create New Password"
-      subtitle="Enter your recovery verification code and set a strong new password for your account."
+      subtitle="Set a strong new password for your account."
     >
       <div className="space-y-6">
         {error && (
@@ -130,47 +130,6 @@ function ResetPasswordContent() {
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Email field (readonly if supplied in url) */}
-          <div className="space-y-1.5">
-            <Label htmlFor="email" className="text-xs uppercase font-mono tracking-wider text-muted-foreground">
-              Account Email
-            </Label>
-            <Input
-              id="email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="operator@zenvora.local"
-              required
-              className="h-10 rounded-xl bg-card border-border/80 text-sm font-mono"
-            />
-          </div>
-
-          {/* OTP field */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <Label htmlFor="otp" className="text-xs uppercase font-mono tracking-wider text-muted-foreground">
-                6-Digit Recovery OTP
-              </Label>
-              <Link
-                href={`/verify-otp?email=${encodeURIComponent(email)}`}
-                className="text-[11px] text-primary hover:underline"
-              >
-                Need to re-enter OTP?
-              </Link>
-            </div>
-            <Input
-              id="otp"
-              type="text"
-              maxLength={6}
-              value={otp}
-              onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
-              placeholder="123456"
-              required
-              className="h-10 rounded-xl bg-card border-border/80 text-sm font-mono tracking-widest text-center font-bold"
-            />
-          </div>
-
           {/* New Password field */}
           <div className="space-y-1.5">
             <Label htmlFor="new-password" className="text-xs uppercase font-mono tracking-wider text-muted-foreground">

@@ -1,0 +1,1 @@
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS hardware_meta JSONB NOT NULL DEFAULT '{}'::jsonb;

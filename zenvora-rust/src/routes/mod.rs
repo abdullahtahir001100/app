@@ -1,0 +1,15 @@
+pub mod admin;
+pub mod agent;
+pub mod ai;
+pub mod auth;
+pub mod diagnostics;
+pub mod files;
+pub mod install_logs;
+pub mod integrations;
+pub mod live_logs;
+pub mod logs;
+pub mod mcp;
+pub mod media;
+pub mod network;
+pub mod notifications;
+pub mod security;

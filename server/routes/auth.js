@@ -144,6 +144,19 @@ router.post('/forgot-password', async (req, res) => {
     }
 });
 
+router.post('/verify-otp', async (req, res) => {
+    try {
+        await verifyPasswordResetOtp(req.body?.email, req.body?.otp, { consume: false });
+        return res.status(200).json({
+            success: true,
+            code: 203,
+            message: '[ZENVORA-203] Verification successful',
+        });
+    } catch (error) {
+        return jsonMsg(res, error.status || 401, Z.AUTH_FAILED, error.message);
+    }
+});
+
 router.post('/reset-password', async (req, res) => {
     try {
         await resetPassword(req.body?.email, req.body?.otp, req.body?.newPassword);

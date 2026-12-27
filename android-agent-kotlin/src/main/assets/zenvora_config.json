@@ -1,6 +1,6 @@
 {
   "agent_token": "",
-  "gateway_url": "",
-  "api_url": "https://www.zenvora.abdullahtahir.me",
+  "gateway_url": "ws://192.168.100.32:3001/ws/gateway",
+  "api_url": "http://192.168.100.32:3001",
   "device_id": ""
 }

@@ -65,10 +65,11 @@ function zenvoraLogoHtml(size = 56) {
     </table>`;
 }
 
-function buildPasswordResetEmailHtml({ name, otp }) {
+function buildPasswordResetEmailHtml({ name, otp, to }) {
   const safeName = escapeHtml(name || 'there');
   const safeOtp = escapeHtml(otp);
   const appUrl = escapeHtml(appBaseUrl());
+  const verifyUrl = escapeHtml(`${appBaseUrl()}/verify-otp${to ? `?email=${encodeURIComponent(to)}` : ''}`);
   const year = new Date().getFullYear();
 
   // OTP Boxes: #f3f2ef Background + #dcdbd7 border (No Black)
@@ -166,7 +167,7 @@ function buildPasswordResetEmailHtml({ name, otp }) {
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
               <tr>
                 <td align="center" style="background:#f3f2ef;border:1px solid #dcdbd7;">
-                  <a href="${appUrl}/verify-otp" style="display:block;background:#f3f2ef;color:#27272a;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;font-weight:700;padding:14px 32px;border:1px solid #dcdbd7;box-sizing:border-box;">Continue to Verification &rarr;</a>
+                  <a href="${verifyUrl}" style="display:block;background:#f3f2ef;color:#27272a;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;font-weight:700;padding:14px 32px;border:1px solid #dcdbd7;box-sizing:border-box;">Continue to Verification &rarr;</a>
                 </td>
               </tr>
             </table>
@@ -219,7 +220,7 @@ async function sendPasswordResetOtp({ to, otp, name }) {
 
   const fromName = envTrim('SMTP_FROM_NAME', 'Zenvora');
   const fromEmail = envTrim('SMTP_FROM', envTrim('SMTP_USER'));
-  const payload = { name, otp };
+  const payload = { name, otp, to };
 
   const transporter = createTransport();
   await transporter.sendMail({

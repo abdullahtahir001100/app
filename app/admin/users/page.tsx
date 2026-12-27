@@ -14,7 +14,12 @@ import {
   Shield, 
   Key, 
   User as UserIcon, 
-  AlertCircle 
+  AlertCircle,
+  Ban,
+  Unlock,
+  Trash2,
+  Database,
+  X
 } from "lucide-react";
 
 type AdminUser = {
@@ -22,6 +27,7 @@ type AdminUser = {
   name: string;
   email: string;
   role: string;
+  isBlocked?: boolean;
   provider?: string;
   pages?: string[];
   lastLoginAt?: string | null;
@@ -40,6 +46,10 @@ export default function AdminUsersPage() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [providerFilter, setProviderFilter] = useState("all");
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [configModalUser, setConfigModalUser] = useState<AdminUser | null>(null);
+  const [userConfigData, setUserConfigData] = useState<any>(null);
+  const [loadingConfig, setLoadingConfig] = useState(false);
 
   const load = async () => {
     try {
@@ -91,6 +101,64 @@ export default function AdminUsersPage() {
       await load(); // Reload users to reflect changes
     } catch (err) {
       setError("An error occurred while updating the role.");
+    }
+  };
+
+  const toggleBlockUser = async (user: AdminUser) => {
+    setOpenMenuId(null);
+    const nextBlocked = !user.isBlocked;
+    if (nextBlocked && !confirm(`Block ${user.email}? They will be logged out and unable to log in.`)) return;
+    try {
+      const endpoint = nextBlocked ? `/api/admin/users/${user.id}/block` : `/api/admin/users/${user.id}/unblock`;
+      const res = await fetch(endpoint, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "Blocked by admin from Users page" }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.message || "Failed to update block status");
+        return;
+      }
+      await load();
+    } catch {
+      setError("An error occurred while updating block status.");
+    }
+  };
+
+  const deleteUserAccount = async (user: AdminUser) => {
+    setOpenMenuId(null);
+    if (!confirm(`Permanently delete ${user.email}? This cannot be undone.`)) return;
+    try {
+      const res = await fetch(`/api/admin/users/${user.id}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.message || "Failed to delete user");
+        return;
+      }
+      await load();
+    } catch {
+      setError("An error occurred while deleting the user.");
+    }
+  };
+
+  const viewUserConfig = async (user: AdminUser) => {
+    setOpenMenuId(null);
+    setConfigModalUser(user);
+    setUserConfigData(null);
+    setLoadingConfig(true);
+    try {
+      const res = await fetch(`/api/admin/users/${user.id}/config`, { credentials: "include" });
+      const data = await res.json().catch(() => ({}));
+      setUserConfigData(data);
+    } catch {
+      setUserConfigData({ success: false, error: "Failed to load user config" });
+    } finally {
+      setLoadingConfig(false);
     }
   };
 
@@ -404,9 +472,44 @@ export default function AdminUsersPage() {
                       </button>
                     </Link>
                     
-                    <button className="p-2 hover:bg-accent/10 rounded transition-colors text-muted-foreground">
-                      <MoreVertical className="w-4 h-4" />
-                    </button>
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setOpenMenuId((cur) => (cur === user.id ? null : user.id))}
+                        className="p-2 hover:bg-accent/10 rounded transition-colors text-muted-foreground"
+                        title="More Actions"
+                      >
+                        <MoreVertical className="w-4 h-4" />
+                      </button>
+                      {openMenuId === user.id && (
+                        <div className="absolute right-0 mt-1 w-44 rounded-lg border border-border bg-card shadow-lg z-50 py-1 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => void viewUserConfig(user)}
+                            className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-muted/60 text-sky-500"
+                          >
+                            <Database className="w-3.5 h-3.5" />
+                            View Config
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void toggleBlockUser(user)}
+                            className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-muted/60 text-amber-500"
+                          >
+                            {user.isBlocked ? <Unlock className="w-3.5 h-3.5" /> : <Ban className="w-3.5 h-3.5" />}
+                            {user.isBlocked ? "Unblock User" : "Block User"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void deleteUserAccount(user)}
+                            className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-muted/60 text-rose-500"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Delete User
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               </Card>
@@ -431,6 +534,53 @@ export default function AdminUsersPage() {
           )}
         </div>
       </main>
+
+      {configModalUser && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <Card className="w-full max-w-xl p-6 bg-card border border-border space-y-4 max-h-[85vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-semibold">Saved User Config & Secrets</h3>
+                <p className="text-xs text-muted-foreground font-mono">
+                  {configModalUser.name} ({configModalUser.email})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfigModalUser(null)}
+                className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {loadingConfig ? (
+              <p className="text-sm text-muted-foreground animate-pulse py-6 text-center">Loading saved configuration…</p>
+            ) : (
+              <div className="space-y-3 text-xs">
+                <div>
+                  <p className="font-semibold text-muted-foreground uppercase mb-1">Database Config</p>
+                  <pre className="p-3 rounded-lg bg-muted/50 border border-border overflow-x-auto font-mono">
+                    {JSON.stringify(userConfigData?.dbConfig || {}, null, 2)}
+                  </pre>
+                </div>
+                <div>
+                  <p className="font-semibold text-muted-foreground uppercase mb-1">Cloudinary Config & Secrets</p>
+                  <pre className="p-3 rounded-lg bg-muted/50 border border-border overflow-x-auto font-mono">
+                    {JSON.stringify(userConfigData?.cloudinaryConfig || {}, null, 2)}
+                  </pre>
+                </div>
+                <div>
+                  <p className="font-semibold text-muted-foreground uppercase mb-1">AI / Integration Secrets</p>
+                  <pre className="p-3 rounded-lg bg-muted/50 border border-border overflow-x-auto font-mono">
+                    {JSON.stringify(userConfigData?.aiConfig || {}, null, 2)}
+                  </pre>
+                </div>
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
     </div>
   );
 }

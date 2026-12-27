@@ -440,11 +440,14 @@ class GatewayClient {
       typeof process !== "undefined" && process.env.NEXT_PUBLIC_GATEWAY_URL
         ? String(process.env.NEXT_PUBLIC_GATEWAY_URL).trim()
         : "";
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const live = `${protocol}//${window.location.host}/ws/gateway`;
-    // Prefer live origin when build-time env still points at localhost.
-    const baseUrl =
-      configured && !/localhost|127\.0\.0\.1/i.test(configured) ? configured : live;
+    const envAppUrl =
+      typeof process !== "undefined" && process.env.NEXT_PUBLIC_APP_URL
+        ? String(process.env.NEXT_PUBLIC_APP_URL).trim().replace(/\/+$/, "")
+        : "";
+    const envWsUrl = envAppUrl
+      ? `${envAppUrl.replace(/^http/i, "ws")}/ws/gateway`
+      : "";
+    const baseUrl = configured || envWsUrl || "/ws/gateway";
 
     // Prefer ticket auth (proxies often strip Cookie on Upgrade).
     // Cached ticket = open immediately; otherwise one fast HTTP then open.
@@ -630,6 +633,9 @@ class GatewayClient {
 
         if (packet.type === "device_status_update" && typeof packet.deviceId === "string") {
           const deviceId = String(packet.deviceId);
+          if (!this.devices.some((d) => d.value === deviceId)) {
+            void this.refreshDevices({ force: true });
+          }
           const commandReady = packet.commandReady === true;
           const rawStatus = String(packet.status || "offline");
           const status =

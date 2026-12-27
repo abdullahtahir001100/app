@@ -1131,8 +1131,33 @@ export default function AdminSecurityPage() {
                             </td>
                             <td className="py-3 font-mono text-xs uppercase">{d.platform}</td>
                             <td className="py-3">
-                              <span
-                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold ${
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const next = !d.cloudinaryEnabled;
+                                  try {
+                                    const r = await fetch("/api/admin/security/device-cloudinary", {
+                                      method: "POST",
+                                      credentials: "include",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({ deviceId: d.deviceId, enabled: next }),
+                                    });
+                                    if (r.ok) {
+                                      setStorageData((prev) =>
+                                        prev
+                                          ? {
+                                              ...prev,
+                                              deviceStorage: prev.deviceStorage.map((x) =>
+                                                x.deviceId === d.deviceId ? { ...x, cloudinaryEnabled: next } : x
+                                              ),
+                                            }
+                                          : prev
+                                      );
+                                    }
+                                  } catch {}
+                                }}
+                                title="Click to toggle Admin Cloudinary sync for this device"
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold cursor-pointer transition-opacity hover:opacity-80 ${
                                   d.cloudinaryEnabled
                                     ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
                                     : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
@@ -1140,7 +1165,7 @@ export default function AdminSecurityPage() {
                               >
                                 <Cloud className="w-3 h-3" />
                                 {d.cloudinaryEnabled ? "ON" : "OFF"}
-                              </span>
+                              </button>
                             </td>
                             <td className="py-3 font-mono">{d.cloudinaryFiles}</td>
                             <td className="py-3 font-semibold font-mono text-emerald-600 dark:text-emerald-400">
