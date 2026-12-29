@@ -70,6 +70,178 @@ Explore interactive system topology diagrams, generate MCP keys for AI clients, 
 
 ---
 
+## Mobile App Tour (Flutter Android App)
+
+The **Zenvora Flutter App** (`zenvora-flutter/`) brings the complete remote control, live streaming, two-way audio, file management, shell, analytics, and MCP management experience to mobile with a fluid, borderless native UI and floating pill navigation.
+
+<table>
+  <tr>
+    <td width="270" align="center">
+      <img src="docs/screenshots/mobile/dashboard.jpg" width="250" alt="Mobile Dashboard" />
+    </td>
+    <td valign="top">
+      <h3>1. Home &amp; 3D Swipeable Device Deck</h3>
+      <ul>
+        <li><strong>3D Vertical Card Stack:</strong> Swipe seamlessly between all paired macOS, Windows, Linux, and Android devices. Your selected card stays locked across tab switches.</li>
+        <li><strong>Selection Ring Indicator:</strong> The active device card displays a live ring around its device icon — <strong>Green</strong> when online, <strong>Red</strong> when offline.</li>
+        <li><strong>Live Hardware Rings:</strong> Real-time Battery &amp; Storage gauges, quick-launch circles (<em>Camera</em>, <em>Files</em>, <em>Screen</em>), and a 3-dot device actions sheet (Location on Google Maps, Hardware Details, Update Agent, Change PIN).</li>
+        <li><strong>Two-Way Audio &amp; Dynamic Equalizer:</strong> Tap the card microphone to <em>Speak to PC</em> or toggle the bottom live equalizer to <em>Listen</em> to the remote device microphone with frequency-reactive bars.</li>
+        <li><strong>Context-Aware <code>+</code> Footer Button:</strong> Opens the quick 4-OS Deploy Agent modal (Windows GUI/CLI, Linux CLI, macOS CLI, Android Full/Auto-Config APK) on all pages, or the MCP Token Generator when on the MCP screen.</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="270" align="center">
+      <img src="docs/screenshots/mobile/screen.jpg" width="250" alt="Mobile Screen Monitor" />
+    </td>
+    <td valign="top">
+      <h3>2. Live Remote Screen Monitor</h3>
+      <ul>
+        <li><strong>Low-Latency Streaming:</strong> Real-time screen feed with live bottom-left FPS telemetry badge and multi-display slider when a device has more than one monitor.</li>
+        <li><strong>Portrait &amp; Landscape Fullscreen:</strong> One-tap orientation toggle, fullscreen mode, and classic 3-dot overlay menu with <em>Hard Stop</em> and <em>Screen Recording</em> (with live recording indicator).</li>
+        <li><strong>Integrated Audio &amp; Control Bar:</strong> Toggle <em>Stop</em>, <em>Microphone</em> (listen), <em>Speaker</em> (Speak to PC), and <em>Control</em> directly below the viewport with a live audio frequency equalizer.</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="270" align="center">
+      <img src="docs/screenshots/mobile/trackball.jpg" width="250" alt="360 Trackball Control" />
+    </td>
+    <td valign="top">
+      <h3>3. 360° Trackball &amp; Remote Input Control</h3>
+      <ul>
+        <li><strong>Precision 360° Trackball:</strong> Smooth finger-driven cursor movement and tap-to-click for effortless desktop control on mobile screens.</li>
+        <li><strong>Instant Desktop Actions:</strong> One-tap <em>Right Click</em>, <em>Scroll Up / Down</em>, remote <em>Keyboard</em> input, instant <em>Lock Screen</em>, <em>Mute</em>, and <em>Fullscreen</em> toggles.</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="270" align="center">
+      <img src="docs/screenshots/mobile/camera.jpg" width="250" alt="Mobile Live Camera" />
+    </td>
+    <td valign="top">
+      <h3>4. Live Camera &amp; Two-Way Audio</h3>
+      <ul>
+        <li><strong>High-FPS Camera Feed:</strong> Stream front/rear or desktop webcams with live FPS counter, multi-camera switching, portrait/landscape fullscreen, and recording controls.</li>
+        <li><strong>Synchronized Audio Stream:</strong> Persistent two-way audio (<em>Microphone</em> listen + <em>Speaker</em> Speak-to-PC) with live reactive waveform that stays active across screens.</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="270" align="center">
+      <img src="docs/screenshots/mobile/files.jpg" width="250" alt="Mobile File Manager" />
+    </td>
+    <td valign="top">
+      <h3>5. Remote File Manager (Chunked Streaming)</h3>
+      <ul>
+        <li><strong>Native Mobile File Explorer UI:</strong> Recent folders carousel, quick-access <em>Explore</em> categories (<em>Photo</em>, <em>Video</em>, <em>Audio</em>, <em>Docs</em>, <em>Desktop</em>, <em>Downloads</em>), and mounted Drives list.</li>
+        <li><strong>Thumbnails &amp; Full Video Player:</strong> Generates live image &amp; video thumbnails across macOS, Windows, Linux, and Android agents, with cached 2 MB chunked streaming and an inline seekable video player (play/pause, scrub, volume).</li>
+        <li><strong>Universal File Open:</strong> Preview supported files inline or auto-download and open via Android's native app chooser.</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="270" align="center">
+      <img src="docs/screenshots/mobile/shell.jpg" width="250" alt="Mobile Interactive Shell" />
+    </td>
+    <td valign="top">
+      <h3>6. Termux-Style Interactive Shell</h3>
+      <ul>
+        <li><strong>Full-Screen Inline Terminal:</strong> Clean, distraction-free terminal matching the app theme with direct inline input at the prompt (no separate input box or keyboard suggestion clutter).</li>
+        <li><strong>Quick 3-Dot Shell Menu:</strong> Instant <em>Clear</em>, <em>Last Command</em> recall, and <em>Auto Shell</em> session management.</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="270" align="center">
+      <img src="docs/screenshots/mobile/activity.jpg" width="250" alt="Mobile Activity Insights" />
+    </td>
+    <td valign="top">
+      <h3>7. Activity, Browser &amp; App Insights</h3>
+      <ul>
+        <li><strong>Interactive Category Bubbles:</strong> Proportional light-opacity Venn bubbles (<em>Browser</em>, <em>Activity</em>, <em>App Activity</em>) that double as live category filters.</li>
+        <li><strong>Cached Official Icons &amp; Deep Links:</strong> Displays cached website favicons and official app logos; tap any browser entry to open the link directly, or tap <em>Search</em> for instant overlay filtering.</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="270" align="center">
+      <img src="docs/screenshots/mobile/usage.jpg" width="250" alt="Mobile Usage Analytics" />
+    </td>
+    <td valign="top">
+      <h3>8. Screen Time &amp; Usage Analytics</h3>
+      <ul>
+        <li><strong>Borderless Analytics Dashboard:</strong> Semi-circular screen-time gauge formatted cleanly from seconds up to months/years, top 3 apps breakdown, and active app/session totals.</li>
+        <li><strong>Interactive Hourly Activity Cohorts:</strong> Tap any 3-hour cohort bar to inspect exact duration and run counts, followed by a full per-app breakdown with official logos.</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="270" align="center">
+      <img src="docs/screenshots/mobile/mcp.jpg" width="250" alt="Mobile MCP Insights" />
+    </td>
+    <td valign="top">
+      <h3>9. MCP Insights &amp; Token Manager</h3>
+      <ul>
+        <li><strong>Device-Scoped MCP Telemetry:</strong> Filter by <em>Month / Week / Year</em> to track Active Tokens, Error Rate, daily Tool Utilization bars, and Top MCP Tools for the currently selected device.</li>
+        <li><strong>One-Tap Token Generator:</strong> Tap the floating <code>+</code> button to create named MCP tokens with custom expiry (<code>7d / 30d / 90d / Never</code>) and copy either the raw token or ready-to-paste MCP JSON config.</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="270" align="center">
+      <img src="docs/screenshots/mobile/notifications.jpg" width="250" alt="Mobile Notifications" />
+    </td>
+    <td valign="top">
+      <h3>10. Real-Time Notifications &amp; Unread Indicator</h3>
+      <ul>
+        <li><strong>Live Device Feed:</strong> Grouped by date (<em>Today</em>, <em>Yesterday</em>, etc.) with real-time search, <em>All / Unread</em> filter pills, <em>Mark all as read</em>, and per-app badges (WhatsApp, Zenvora, system apps).</li>
+        <li><strong>Global Blue-Dot Bell:</strong> Every screen header features a notification bell that shows a subtle blue dot whenever the currently selected device has unread notifications.</li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
+> **Also included in the Mobile App:** Dedicated **Phone Page** (selected-device Call Logs, Contacts &amp; SMS synced live via WebSocket &amp; persisted in DB) and grouped **Settings Page** (local profile photo, 2-code Pairing Token manager with conflict detection, SQL/MongoDB &amp; Cloudinary configuration, and secure Logout).
+
+---
+
+## Dual-Engine Server Architecture (Rust &amp; Node.js Separation)
+
+Zenvora is engineered with a **clean dual-backend architecture** so you can run either the ultra-fast **Rust Engine** or the full-featured **Node.js Engine** — or run both side-by-side behind Next.js:
+
+| Layer | Rust Engine (`zenvora-rust/`) | Node.js Engine (`server.js` + `server/`) |
+| :--- | :--- | :--- |
+| **Default Port** | `3001` (`0.0.0.0:3001`) | `3000` (`0.0.0.0:3000`, Next.js + Express) |
+| **Runtime &amp; Stack** | **Rust** (Axum + Tokio + SQLx + Deadpool Redis) | **Node.js** (Express + Next.js + `ws` + Mongoose / MySQL2) |
+| **Primary Databases** | PostgreSQL + Redis (sub-millisecond sessions, bootstrap tickets &amp; pub/sub) | MongoDB and/or MySQL (switchable via `DATABASE_PROVIDER` or Settings UI) |
+| **Media &amp; Audio Relay** | Zero-copy binary WebSocket relay (`/ws/media`) for 60 FPS video &amp; near-0ms two-way audio | Full binary media relay (`/ws/media`) + Cloudinary cloud capture pipeline |
+| **MCP Core Endpoint** | `POST /api/mcp` — 50+ tools, `initialize` instructions, pairing/CLI/GUI tools &amp; `download_file_chunked` | `POST /mcp` — Full MCP SDK parity with identical onboarding, pairing, CLI/GUI &amp; chunked download tools |
+| **Best For** | Maximum throughput, lowest CPU/RAM footprint, zero-jitter live audio &amp; high-FPS screen streaming | All-in-one single-process deployment with Web UI, MongoDB/MySQL flexibility, and rapid customization |
+
+### Switching Between Rust &amp; Node.js Engines
+- **Web Dashboard &amp; Next.js Proxy:** Next.js runs on port `3000` and can proxy API/WebSocket traffic directly to the Rust engine on port `3001`, or handle all routes natively in Node.js (`server.js`) when Rust is stopped.
+- **Flutter Mobile App &amp; Agents:** Point `ServerConfig` / `ZENVORA_API_URL` &amp; `ZENVORA_GATEWAY_URL` to `:3001` (Rust) or `:3000` (Node.js).
+- **One-Command IP &amp; Port Migration:** Whenever your LAN/WAN IP or port changes, run `./scripts/switch-ip.sh` to automatically update `.env`, Next.js, Rust server, Node server, Flutter app, Android Kotlin agent, and rebuild all targets consistently.
+
+---
+
+## Transport Layer: WebSocket (`WS` / `WSS`) &amp; Raw `TCP`
+
+Zenvora separates **control signaling** from **high-bandwidth media** and supports both WebSocket and raw TCP transports:
+
+1. **Control Gateway (`/ws/gateway` — `WS` / `WSS`):**
+   - Persistent multiplexed control channel between agents, web dashboards, and the Flutter app.
+   - Carries device heartbeats, telemetry (battery, storage, IP, geo), shell PTY I/O, chunked file operations (`FILE_LIST_DIR`, `FILE_DOWNLOAD`, `FILE_VIDEO_THUMB`, `FILE_IMAGE_THUMB`), remote mouse/keyboard events, notifications, and live Phone/Activity sync.
+   - Automatically upgrades to **`WSS` (TLS)** behind HTTPS reverse proxies or Cloudflare/ngrok tunnels for secure WAN access.
+2. **Binary Media Relay (`/ws/media` — `WS` / `WSS`):**
+   - Dedicated binary frame pipe for live Screen Monitor video, Camera streams, and two-way PCM/Opus voice (*Listen* &amp; *Speak to PC*), keeping heavy media frames completely isolated from control latency.
+3. **Optional Raw `TCP` Control Gateway (`ENABLE_CONTROL_TCP=1`):**
+   - Implemented in `server/control/tcpGateway.js` using Zenvora's length-prefixed binary framing (`server/protocol/zvframe.js`).
+   - Eliminates HTTP/WebSocket upgrade overhead for direct LAN or private-VPN agent deployments; toggleable cleanly alongside the WebSocket gateway via `ENABLE_CONTROL_TCP` and `PREFERRED_MEDIA_TRANSPORT` (`wss` / `tcp`).
+
+---
+
 ## Network Topology Diagram
 ![Public IP Decision Flow](docs/diagrams/02_public_ip_decision_flow.svg)
 
@@ -117,7 +289,7 @@ Explore interactive system topology diagrams, generate MCP keys for AI clients, 
      }
    }
    ```
-3. Ask your AI assistant to list devices, take screenshots, capture camera snapshots, record clips, run shell commands, or manage files.
+3. Ask your AI assistant to list devices, get pairing instructions (`get_pairing_info` / `get_zenvora_guide`), generate live one-line CLI installers (`generate_install_cli`), fetch Windows GUI or Android Full/Auto-Config APK links (`get_gui_download_links`), take screenshots, capture camera snapshots, run shell commands, or download any file in byte-range chunks (`download_file_chunked`).
 
 ---
 
