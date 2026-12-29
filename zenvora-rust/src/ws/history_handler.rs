@@ -46,17 +46,61 @@ pub fn handle_agent_activity_and_history(
     let action_str = pkt.get("action").and_then(|v| v.as_str()).unwrap_or("");
 
     if msg_type == "event" && action_str == "SYSTEM_NOTIFICATION" {
+        let pl = pkt.get("payload").unwrap_or(pkt);
+        let pick = |keys: &[&str]| -> String {
+            for k in keys {
+                if let Some(s) = pl.get(*k).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                    return s.trim().to_string();
+                }
+                if let Some(s) = pkt.get(*k).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                    return s.trim().to_string();
+                }
+            }
+            String::new()
+        };
+
+        let title = pick(&["title"]);
+        let body = pick(&["body", "message", "text"]);
+        let app = pick(&["appName", "app"]);
+        let pkg = pick(&["packageName", "package", "app"]);
+        let img = pick(&["imageUrl", "image", "icon"]);
+        let cat = {
+            let c = pick(&["category"]);
+            if c.is_empty() { "system".to_string() } else { c }
+        };
+
+        let live_notif = json!({
+            "deviceId": device_id,
+            "packageName": pkg,
+            "appName": app,
+            "title": title,
+            "body": body,
+            "imageUrl": if img.is_empty() { Value::Null } else { Value::String(img.clone()) },
+            "category": cat,
+            "isRead": false,
+            "recordedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        fanout::broadcast_to_user_dashboards(
+            state,
+            uid,
+            axum::extract::ws::Message::Text(
+                json!({
+                    "type": "notification_telemetry",
+                    "deviceId": device_id,
+                    "notification": live_notif,
+                })
+                .to_string(),
+            ),
+        );
+
         let db = state.db.clone();
         let dev_owned = device_id.to_string();
         let p_clone = pkt.clone();
+        let img_opt = if img.is_empty() { None } else { Some(img) };
         tokio::spawn(async move {
-            let title = p_clone.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let body = p_clone.get("body").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let pkg = p_clone.get("packageName").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let app = p_clone.get("appName").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let _ = sqlx::query(
-                "INSERT INTO notifications (user_id, device_id, package_name, app_name, title, body, raw_payload)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                "INSERT INTO notifications (user_id, device_id, package_name, app_name, title, body, image_url, category, raw_payload)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
             )
             .bind(uid)
             .bind(dev_owned)
@@ -64,6 +108,8 @@ pub fn handle_agent_activity_and_history(
             .bind(app)
             .bind(title)
             .bind(body)
+            .bind(img_opt)
+            .bind(cat)
             .bind(p_clone)
             .execute(&db)
             .await;
@@ -79,14 +125,154 @@ pub fn handle_agent_activity_and_history(
     if msg_type == "history_telemetry"
         || cmd_str == "SEARCH_BROWSER_HISTORY"
         || cmd_str == "FETCH_BROWSER_HISTORY"
+        || cmd_str == "FETCH_APP_HISTORY"
+        || cmd_str == "FETCH_CALL_LOGS"
+        || cmd_str == "FETCH_SMS_MESSAGES"
+        || cmd_str == "FETCH_CONTACTS"
     {
+        let entries = pkt
+            .get("data")
+            .and_then(|v| v.as_array())
+            .or_else(|| pkt.get("entries").and_then(|v| v.as_array()))
+            .cloned()
+            .unwrap_or_default();
+
+        if !entries.is_empty() {
+            // 0ms push to all connected dashboards (Next.js + Flutter)
+            let forward_cmd = if cmd_str.is_empty() { "FETCH_BROWSER_HISTORY" } else { cmd_str };
+            let live_pkt = json!({
+                "type": "history_telemetry",
+                "command": forward_cmd,
+                "incremental": pkt.get("incremental").and_then(|v| v.as_bool()).unwrap_or(true),
+                "deviceId": device_id,
+                "data": entries,
+            });
+            fanout::broadcast_to_user_dashboards(
+                state,
+                uid,
+                axum::extract::ws::Message::Text(live_pkt.to_string()),
+            );
+        }
+
+        if cmd_str == "FETCH_CALL_LOGS" && !entries.is_empty() {
+            let db = state.db.clone();
+            let dev_owned = device_id.to_string();
+            tokio::spawn(async move {
+                for entry in entries.into_iter().take(200) {
+                    let number = entry.get("number").or_else(|| entry.get("phoneNumber")).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                    let name = entry.get("contactName").or_else(|| entry.get("name")).and_then(|v| v.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+                    let call_type = entry.get("callType").or_else(|| entry.get("type")).and_then(|v| v.as_str()).unwrap_or("call").to_string();
+                    if number.is_empty() && name.is_none() { continue; }
+                    let ts_ms = entry.get("timestamp").or_else(|| entry.get("date")).and_then(|v| v.as_i64());
+                    let recorded_at = ts_ms
+                        .and_then(|ms| chrono::DateTime::from_timestamp_millis(if ms > 9_999_999_999 { ms } else { ms * 1000 }))
+                        .unwrap_or_else(chrono::Utc::now);
+                    let title = name.clone().unwrap_or_else(|| number.clone());
+                    let exists = sqlx::query_scalar::<_, i64>(
+                        "SELECT id FROM device_activity_logs WHERE device_id = $1 AND event_type = 'call' AND title = $2 AND recorded_at = $3 LIMIT 1",
+                    )
+                    .bind(&dev_owned)
+                    .bind(&title)
+                    .bind(recorded_at)
+                    .fetch_optional(&db)
+                    .await
+                    .ok()
+                    .flatten();
+                    if exists.is_none() {
+                        let _ = sqlx::query(
+                            "INSERT INTO device_activity_logs (user_id, device_id, event_type, app_name, title, payload, recorded_at)
+                             VALUES ($1, $2, 'call', $3, $4, $5, $6)",
+                        )
+                        .bind(uid)
+                        .bind(&dev_owned)
+                        .bind(&call_type)
+                        .bind(&title)
+                        .bind(json!({ "liveLog": { "number": number, "contactName": name, "callType": call_type, "duration": entry.get("duration") }, "entry": entry }))
+                        .bind(recorded_at)
+                        .execute(&db)
+                        .await;
+                    }
+                }
+            });
+            return;
+        }
+
+        if cmd_str == "FETCH_SMS_MESSAGES" && !entries.is_empty() {
+            let db = state.db.clone();
+            let dev_owned = device_id.to_string();
+            tokio::spawn(async move {
+                for entry in entries.into_iter().take(200) {
+                    let sender = entry.get("contactName").or_else(|| entry.get("sender")).or_else(|| entry.get("address")).and_then(|v| v.as_str()).unwrap_or("Message").trim().to_string();
+                    let body = entry.get("body").or_else(|| entry.get("message")).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                    if body.is_empty() { continue; }
+                    let ts_ms = entry.get("timestamp").or_else(|| entry.get("date")).and_then(|v| v.as_i64());
+                    let recorded_at = ts_ms
+                        .and_then(|ms| chrono::DateTime::from_timestamp_millis(if ms > 9_999_999_999 { ms } else { ms * 1000 }))
+                        .unwrap_or_else(chrono::Utc::now);
+                    let exists = sqlx::query_scalar::<_, i64>(
+                        "SELECT id FROM device_activity_logs WHERE device_id = $1 AND event_type = 'sms' AND title = $2 AND recorded_at = $3 LIMIT 1",
+                    )
+                    .bind(&dev_owned)
+                    .bind(&sender)
+                    .bind(recorded_at)
+                    .fetch_optional(&db)
+                    .await
+                    .ok()
+                    .flatten();
+                    if exists.is_none() {
+                        let _ = sqlx::query(
+                            "INSERT INTO device_activity_logs (user_id, device_id, event_type, app_name, title, payload, recorded_at)
+                             VALUES ($1, $2, 'sms', 'SMS', $3, $4, $5)",
+                        )
+                        .bind(uid)
+                        .bind(&dev_owned)
+                        .bind(&sender)
+                        .bind(json!({ "liveLog": { "sender": sender, "body": body, "details": body }, "entry": entry }))
+                        .bind(recorded_at)
+                        .execute(&db)
+                        .await;
+                    }
+                }
+            });
+            return;
+        }
+
+        if cmd_str == "FETCH_CONTACTS" && !entries.is_empty() {
+            let db = state.db.clone();
+            let dev_owned = device_id.to_string();
+            tokio::spawn(async move {
+                for entry in entries.into_iter().take(300) {
+                    let name = entry.get("name").or_else(|| entry.get("displayName")).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                    let phone = entry.get("phone").or_else(|| entry.get("number")).or_else(|| entry.get("phoneNumber")).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                    if name.is_empty() && phone.is_empty() { continue; }
+                    let title = if !name.is_empty() { name.clone() } else { phone.clone() };
+                    let exists = sqlx::query_scalar::<_, i64>(
+                        "SELECT id FROM device_activity_logs WHERE device_id = $1 AND event_type = 'contact' AND title = $2 LIMIT 1",
+                    )
+                    .bind(&dev_owned)
+                    .bind(&title)
+                    .fetch_optional(&db)
+                    .await
+                    .ok()
+                    .flatten();
+                    if exists.is_none() {
+                        let _ = sqlx::query(
+                            "INSERT INTO device_activity_logs (user_id, device_id, event_type, app_name, title, payload)
+                             VALUES ($1, $2, 'contact', 'Contacts', $3, $4)",
+                        )
+                        .bind(uid)
+                        .bind(&dev_owned)
+                        .bind(&title)
+                        .bind(json!({ "liveLog": { "name": title, "phone": phone, "details": phone }, "entry": entry }))
+                        .execute(&db)
+                        .await;
+                    }
+                }
+            });
+            return;
+        }
+
         if cmd_str != "FETCH_APP_HISTORY" {
-            let entries = pkt
-                .get("data")
-                .and_then(|v| v.as_array())
-                .or_else(|| pkt.get("entries").and_then(|v| v.as_array()))
-                .cloned()
-                .unwrap_or_default();
             if !entries.is_empty() {
                 let db = state.db.clone();
                 let dev_owned = device_id.to_string();

@@ -544,8 +544,8 @@ function AppSidebarContent() {
                               <button
                                 type="button"
                                 className={`w-full truncate px-2.5 py-1 text-left outline-none focus:outline-none ${listeningDeviceId === dev.value
-                                    ? "text-sidebar-foreground"
-                                    : "text-sidebar-foreground/65 hover:text-sidebar-foreground"
+                                  ? "text-sidebar-foreground"
+                                  : "text-sidebar-foreground/65 hover:text-sidebar-foreground"
                                   }`}
                                 onClick={() => {
                                   setListeningDeviceId(dev.value);
@@ -648,8 +648,8 @@ function AppSidebarContent() {
                     href={item.href}
                     onClick={() => setIsOpen(false)}
                     className={`flex items-center gap-3 px-4 py-3 text-sm rounded-lg transition-colors group ${isLocked
-                        ? "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
-                        : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                      ? "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
+                      : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                       }`}
                   >
                     <item.icon className={`w-4 h-4 shrink-0 ${isLocked ? "text-sidebar-foreground/50" : ""}`} />
@@ -680,8 +680,8 @@ function AppSidebarContent() {
                       href={item.href}
                       onClick={() => setIsOpen(false)}
                       className={`flex items-center gap-3 px-4 py-3 text-sm rounded-lg transition-colors group ${isLocked
-                          ? "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
-                          : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                        ? "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
+                        : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                         }`}
                     >
                       <item.icon className={`w-4 h-4 shrink-0 ${isLocked ? "text-sidebar-foreground/50" : ""}`} />

@@ -526,6 +526,20 @@ fn run_async_main(args: &[String]) {
         }
     }
 
+    if args.iter().any(|a| a == "--check-fda") {
+        #[cfg(target_os = "macos")]
+        {
+            let home = std::env::var("HOME").unwrap_or_default();
+            let probe = std::path::PathBuf::from(home).join("Library/Safari/Bookmarks.plist");
+            if std::fs::File::open(&probe).is_ok() {
+                std::process::exit(0);
+            }
+            std::process::exit(1);
+        }
+        #[cfg(not(target_os = "macos"))]
+        std::process::exit(0);
+    }
+
     if args.iter().any(|a| a == "--trigger-permissions") {
         #[cfg(target_os = "macos")]
         {

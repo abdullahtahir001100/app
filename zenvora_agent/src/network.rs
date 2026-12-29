@@ -866,6 +866,74 @@ pub async fn run_network_loop(
                                                 tokio::spawn(async move {
                                                     mgr.handle_signal(&sig_payload).await;
                                                 });
+                                                continue;
+                                            }
+
+                                            // Offload blocking I/O & heavy commands (File Manager, History, OpenClaw,
+                                            // Agent Control, Audio Device enumeration) to Tokio's multi-threaded pool
+                                            // so screen, camera, remote input, and Speak-to-PC never stall.
+                                            if crate::file_commands::is_file_action(&action) {
+                                                let files = Arc::clone(&state.files);
+                                                let tx = write_tx.clone();
+                                                tokio::spawn(async move {
+                                                    if let Ok(Some(resp)) = tokio::task::spawn_blocking(move || {
+                                                        crate::file_commands::handle_file_command(packet, &files)
+                                                    }).await {
+                                                        emit_response(&tx, resp).await;
+                                                    }
+                                                });
+                                                continue;
+                                            }
+                                            if crate::router::is_history_action(&action) {
+                                                let tx = write_tx.clone();
+                                                tokio::spawn(async move {
+                                                    if let Ok(Some(resp)) = tokio::task::spawn_blocking(move || {
+                                                        crate::router::handle_history_command(&packet.action, &packet.payload)
+                                                    }).await {
+                                                        emit_response(&tx, resp).await;
+                                                    }
+                                                });
+                                                continue;
+                                            }
+                                            if crate::router::is_openclaw_action(&action) {
+                                                let tx = write_tx.clone();
+                                                tokio::spawn(async move {
+                                                    if let Ok(Some(resp)) = tokio::task::spawn_blocking(move || {
+                                                        crate::router::handle_openclaw_command(&packet.action, &packet.payload)
+                                                    }).await {
+                                                        emit_response(&tx, resp).await;
+                                                    }
+                                                });
+                                                continue;
+                                            }
+                                            if crate::router::is_agent_control_action(&action) {
+                                                let tx = write_tx.clone();
+                                                tokio::spawn(async move {
+                                                    if let Ok(Some(resp)) = tokio::task::spawn_blocking(move || {
+                                                        crate::router::handle_agent_control_command(&packet.action, &packet.payload)
+                                                    }).await {
+                                                        emit_response(&tx, resp).await;
+                                                    }
+                                                });
+                                                continue;
+                                            }
+                                            if action == "LIST_AUDIO_DEVICES" {
+                                                let tx = write_tx.clone();
+                                                tokio::spawn(async move {
+                                                    if let Ok(Ok(devices)) = tokio::task::spawn_blocking(
+                                                        crate::audio::AudioState::list_audio_devices,
+                                                    ).await {
+                                                        let _ = tx.send(Message::Text(serde_json::json!({
+                                                            "type": "sys_ack",
+                                                            "action": "LIST_AUDIO_DEVICES",
+                                                            "status": "success",
+                                                            "metrics": {
+                                                                "audio_devices": devices
+                                                            }
+                                                        }).to_string()));
+                                                    }
+                                                });
+                                                continue;
                                             }
 
                                             if let Some(response) = dispatch_command(packet, state) {

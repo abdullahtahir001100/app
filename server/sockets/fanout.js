@@ -28,6 +28,20 @@ function dashboardUserId(clientSocket) {
     );
 }
 
+function isDroppableVideoBinary(data) {
+    if (!data || data.length === 0) return false;
+    const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+    let tag = buf[0];
+    if (tag === BINARY_ENVELOPE && buf.length >= 3) {
+        const idLen = buf[1];
+        if (2 + idLen >= buf.length) return false;
+        tag = buf[2 + idLen];
+    }
+    // Only live video streams (0x01 camera, 0x03 raw rgb, 0x04 screen) are droppable.
+    // Never drop audio (0x0A/0x0B), files (0x06), or snapshots (0x02/0x05).
+    return tag === 0x01 || tag === 0x03 || tag === 0x04;
+}
+
 /**
  * Send JSON/text to dashboards owned by ownerUserId only.
  * If ownerUserId is empty, send nothing (fail closed for multi-user isolation).
@@ -35,6 +49,8 @@ function dashboardUserId(clientSocket) {
 function sendToOwnerDashboards(activeConnections, ownerUserId, data, options = {}) {
     const owner = String(ownerUserId || '').trim();
     if (!owner) return 0;
+
+    const droppableVideo = Boolean(options.binary && isDroppableVideoBinary(data));
 
     let sent = 0;
     activeConnections.forEach((clientSocket, key) => {
@@ -47,9 +63,9 @@ function sendToOwnerDashboards(activeConnections, ownerUserId, data, options = {
         const isAdminViewer = role === 'admin' || (Array.isArray(pages) && pages.includes('devices.any'));
         if (!isAdminViewer && uid !== owner) return;
 
-        if (options.binary && typeof clientSocket.bufferedAmount === 'number'
+        if (droppableVideo && typeof clientSocket.bufferedAmount === 'number'
             && clientSocket.bufferedAmount > 32 * 1024) {
-            return; // drop stale frame immediately so stream never accumulates lag
+            return; // drop stale video frame immediately so stream never accumulates lag
         }
 
         try {

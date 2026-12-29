@@ -398,24 +398,31 @@ function buildPlatformZipPackage({ filePath, platform, flavor, code, token, req 
 function buildAutoConfigAndroidApk({ filePath, code, isManual, req }) {
     try {
         const ticket = !isManual && code ? getTicket(code) : null;
+        const qToken = String(req?.query?.pairingToken || req?.query?.token || '').trim();
+        const qUserId = String(req?.query?.userId || req?.query?.pairingUserId || '').trim();
+        const qServerUrl = String(req?.query?.serverUrl || req?.query?.apiBase || '').trim();
         const os = require('os');
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zv-apk-'));
         const workApk = path.join(tmpDir, 'work.apk');
         const assetsDir = path.join(tmpDir, 'assets');
         fs.mkdirSync(assetsDir, { recursive: true });
         fs.copyFileSync(filePath, workApk);
-        const apiBase = String(ticket?.apiBase || resolvePublicApiBase(req, req.query?.apiBase)).replace(/\/+$/, '');
-        const cfgPayload = { api_url: apiBase };
-        if (ticket?.pairingToken && ticket?.pairingUserId) {
-            cfgPayload.pair_token = String(ticket.pairingToken);
-            cfgPayload.pair_user_id = String(ticket.pairingUserId);
+        const apiBase = String(ticket?.apiBase || qServerUrl || resolvePublicApiBase(req, req.query?.apiBase)).replace(/\/+$/, '');
+        const pairTok = String(ticket?.pairingToken || qToken || '').trim();
+        const pairUid = String(ticket?.pairingUserId || qUserId || '').trim();
+        const cfgPayload = { api_url: apiBase, serverUrl: apiBase, autoConfig: Boolean(pairTok) };
+        if (pairTok) {
+            cfgPayload.pair_token = pairTok;
+            cfgPayload.pairingToken = pairTok;
         }
-        fs.writeFileSync(
-            path.join(assetsDir, 'zenvora_config.json'),
-            JSON.stringify(cfgPayload),
-            'utf8'
-        );
-        execSync(`zip -q -r "${workApk}" assets/zenvora_config.json`, { cwd: tmpDir });
+        if (pairUid) {
+            cfgPayload.pair_user_id = pairUid;
+            cfgPayload.userId = pairUid;
+        }
+        const cfgJson = JSON.stringify(cfgPayload);
+        fs.writeFileSync(path.join(assetsDir, 'zenvora_config.json'), cfgJson, 'utf8');
+        fs.writeFileSync(path.join(assetsDir, 'zenvora_autoconfig.json'), cfgJson, 'utf8');
+        execSync(`zip -q -r "${workApk}" assets/zenvora_config.json assets/zenvora_autoconfig.json`, { cwd: tmpDir });
 
         const sdkRoot = process.env.ANDROID_HOME || path.join(os.homedir(), 'Library', 'Android', 'sdk');
         const findBin = (bins) => bins.find((p) => fs.existsSync(p));
@@ -476,7 +483,7 @@ router.get('/download', (req, res) => {
     ensureInstallerInDownloads();
     const platform = String(req.query?.platform || 'windows').toLowerCase();
     const isAndroid = platform === 'android' || platform === 'apk';
-    const flavor = String(req.query?.flavor || (isAndroid ? 'lite' : '')).toLowerCase();
+    const flavor = String(req.query?.flavor || req.query?.variant || (isAndroid ? 'lite' : '')).toLowerCase();
     const format = String(req.query?.format || '').toLowerCase();
     const resolvedFlavor =
         flavor === 'full' || flavor === 'play' || flavor === 'enterprise'

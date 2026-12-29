@@ -1,4 +1,5 @@
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::state::AppState;
@@ -95,7 +96,29 @@ pub async fn resolve_agent_owner(
     pairing_token: &str,
     pairing_user_id: &str,
     user_id_str: &str,
+    auth_token: &str,
 ) -> Option<Uuid> {
+    if !auth_token.is_empty() {
+        let digest = format!("sha256:{}", hex::encode(Sha256::digest(auth_token.as_bytes())));
+        if let Ok(Some(uid)) = sqlx::query_scalar::<_, Uuid>(
+            "SELECT user_id FROM agent_credentials WHERE (token_hash = $1 OR token_hash = $2) AND revoked = FALSE",
+        )
+        .bind(&digest)
+        .bind(auth_token)
+        .fetch_optional(&state.db)
+        .await
+        {
+            return Some(uid);
+        }
+        if let Ok(Some(uid)) =
+            sqlx::query_scalar::<_, Uuid>("SELECT id FROM users WHERE pairing_token = $1")
+                .bind(auth_token)
+                .fetch_optional(&state.db)
+                .await
+        {
+            return Some(uid);
+        }
+    }
     if !pairing_token.is_empty() {
         if let Ok(Some(uid)) =
             sqlx::query_scalar::<_, Uuid>("SELECT id FROM users WHERE pairing_token = $1")

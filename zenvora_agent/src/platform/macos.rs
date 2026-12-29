@@ -412,7 +412,7 @@ pub fn request_camera_and_mic_permissions() {
     let _ = Command::new("swift")
         .args([
             "-e",
-            "import AVFoundation; AVCaptureDevice.requestAccess(for: .video) { _ in }; AVCaptureDevice.requestAccess(for: .audio) { _ in }"
+            "import AVFoundation; if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined { AVCaptureDevice.requestAccess(for: .video) { _ in } }; if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { AVCaptureDevice.requestAccess(for: .audio) { _ in } }"
         ])
         .output();
 }

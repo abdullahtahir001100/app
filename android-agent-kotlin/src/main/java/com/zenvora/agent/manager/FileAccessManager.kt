@@ -1,12 +1,17 @@
 package com.zenvora.agent.manager
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.os.Environment
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -30,7 +35,9 @@ class FileAccessManager(private val context: Context) {
                 "FILE_LIST_DIR" -> listDir(pathRaw)
                 "FILE_READ_TEXT" -> readText(pathRaw)
                 "FILE_WRITE_TEXT" -> writeText(pathRaw, payload.optString("content"))
-                "FILE_DOWNLOAD" -> download(pathRaw)
+                "FILE_DOWNLOAD" -> download(pathRaw, payload)
+                "FILE_IMAGE_THUMB" -> imageThumb(pathRaw)
+                "FILE_VIDEO_THUMB" -> videoThumb(pathRaw)
                 "FILE_UPLOAD" -> upload(pathRaw, payload)
                 "FILE_DELETE" -> delete(pathRaw)
                 "FILE_RENAME" -> rename(pathRaw, payload.optString("name").ifBlank { payload.optString("new_name") })
@@ -88,9 +95,7 @@ class FileAccessManager(private val context: Context) {
         add("Music", Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "folder")
         add("App files", context.filesDir, "folder")
         context.getExternalFilesDir(null)?.let { add("App shared", it, "folder") }
-        val home = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            ?: ext
-            ?: context.filesDir
+        val home = ext ?: Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
         return JSONObject()
             .put("home", slash(home.absolutePath))
             .put("roots", roots)
@@ -99,15 +104,23 @@ class FileAccessManager(private val context: Context) {
 
     private fun listDir(pathRaw: String): JSONObject {
         val dir = resolve(pathRaw)
+        if (!dir.exists()) {
+            return JSONObject()
+                .put("path", slash(dir.absolutePath))
+                .put("items", JSONArray())
+        }
         if (!dir.isDirectory) {
             return JSONObject().put("error", "Not a directory.")
         }
         val items = JSONArray()
-        dir.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase(Locale.US) }))
-            ?.forEach { file ->
-                if (file.name.startsWith('.') && file.name != ".zenvora_versions") return@forEach
-                items.put(entryJson(file))
-            }
+        val listed = dir.listFiles()
+        if (listed != null) {
+            listed.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase(Locale.US) }))
+                .forEach { file ->
+                    if (file.name.startsWith('.') && file.name != ".zenvora_versions") return@forEach
+                    items.put(entryJson(file))
+                }
+        }
         return JSONObject()
             .put("path", slash(dir.absolutePath))
             .put("items", items)
@@ -133,22 +146,117 @@ class FileAccessManager(private val context: Context) {
         return JSONObject().put("path", slash(file.absolutePath))
     }
 
-    private fun download(pathRaw: String): JSONObject {
+    private fun download(pathRaw: String, payload: JSONObject): JSONObject {
         val file = resolve(pathRaw)
         if (file.isDirectory) return JSONObject().put("error", "Download a file, not a folder.")
+        val totalSize = file.length()
+
+        if (payload.has("offset") || payload.has("length")) {
+            val offset = payload.optLong("offset", 0L).coerceAtLeast(0L)
+            val reqLen = payload.optInt("length", 512 * 1024).coerceIn(1, 2 * 1024 * 1024)
+            if (offset >= totalSize) {
+                return JSONObject()
+                    .put("path", slash(file.absolutePath))
+                    .put("name", file.name)
+                    .put("size", totalSize)
+                    .put("offset", offset)
+                    .put("length", 0)
+                    .put("eof", true)
+                    .put("inline", true)
+                    .put("content_b64", "")
+            }
+            val toRead = minOf(reqLen.toLong(), totalSize - offset).toInt()
+            val buf = ByteArray(toRead)
+            val readCount = RandomAccessFile(file, "r").use { raf ->
+                raf.seek(offset)
+                raf.read(buf)
+            }.coerceAtLeast(0)
+            val actual = if (readCount == buf.size) buf else buf.copyOf(readCount)
+            return JSONObject()
+                .put("path", slash(file.absolutePath))
+                .put("name", file.name)
+                .put("size", totalSize)
+                .put("offset", offset)
+                .put("length", actual.size)
+                .put("eof", offset + actual.size >= totalSize)
+                .put("inline", true)
+                .put("content_b64", Base64.encodeToString(actual, Base64.NO_WRAP))
+        }
+
+        if (totalSize > MAX_INLINE_DOWNLOAD) {
+            return JSONObject()
+                .put("path", slash(file.absolutePath))
+                .put("name", file.name)
+                .put("size", totalSize)
+                .put("inline", false)
+                .put("error", "File too large to inline.")
+        }
         val bytes = FileInputStream(file).use { it.readBytes() }
-        val result = JSONObject()
+        return JSONObject()
             .put("path", slash(file.absolutePath))
             .put("name", file.name)
             .put("size", bytes.size)
-        if (bytes.size <= MAX_INLINE_DOWNLOAD) {
-            result.put("inline", true)
-            result.put("content_b64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            .put("inline", true)
+            .put("content_b64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+    }
+
+    private fun encodeThumbBitmap(bmp: Bitmap, maxDim: Int, quality: Int): String {
+        val w = bmp.width
+        val h = bmp.height
+        val scale = minOf(maxDim.toFloat() / maxOf(w, 1), maxDim.toFloat() / maxOf(h, 1), 1.0f)
+        val outBmp = if (scale < 0.99f) {
+            Bitmap.createScaledBitmap(bmp, maxOf(1, (w * scale).toInt()), maxOf(1, (h * scale).toInt()), true)
         } else {
-            result.put("inline", false)
-            result.put("error", "File too large to inline. Open it on the device.")
+            bmp
         }
-        return result
+        val baos = ByteArrayOutputStream()
+        outBmp.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+        if (outBmp !== bmp) outBmp.recycle()
+        return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+    }
+
+    private fun imageThumb(pathRaw: String): JSONObject {
+        val file = resolve(pathRaw)
+        if (!file.isFile) return JSONObject().put("error", "Image file not found.")
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, opts)
+        var sample = 1
+        while (opts.outWidth / sample > 440 || opts.outHeight / sample > 440) {
+            sample *= 2
+        }
+        val decOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val bmp = BitmapFactory.decodeFile(file.absolutePath, decOpts)
+            ?: return JSONObject().put("error", "Could not decode image.")
+        return try {
+            val b64 = encodeThumbBitmap(bmp, 220, 68)
+            JSONObject()
+                .put("path", slash(file.absolutePath))
+                .put("content_b64", b64)
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    private fun videoThumb(pathRaw: String): JSONObject {
+        val file = resolve(pathRaw)
+        if (!file.isFile) return JSONObject().put("error", "Video file not found.")
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val bmp = retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.getFrameAtTime(0L)
+                ?: return JSONObject().put("error", "Could not extract video frame.")
+            try {
+                val b64 = encodeThumbBitmap(bmp, 240, 70)
+                JSONObject()
+                    .put("path", slash(file.absolutePath))
+                    .put("content_b64", b64)
+            } finally {
+                bmp.recycle()
+            }
+        } finally {
+            try { retriever.release() } catch (_: Exception) {}
+        }
     }
 
     private fun upload(dirRaw: String, payload: JSONObject): JSONObject {
@@ -264,16 +372,30 @@ class FileAccessManager(private val context: Context) {
     private fun resolve(input: String): File {
         val trimmed = input.trim().ifBlank { homePath() }
         val normalized = trimmed.replace('\\', '/')
+        if (normalized == "~" || normalized == "~/") {
+            return File(homePath())
+        }
+        if (normalized.startsWith("~/")) {
+            val sub = normalized.substring(2)
+            val mapped = when (sub.lowercase(Locale.US)) {
+                "downloads", "download" -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                "documents" -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+                "pictures" -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+                "movies", "videos" -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+                "music" -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+                "dcim" -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM)
+                else -> File(homePath(), sub)
+            }
+            if (mapped != null) return mapped
+        }
         val file = File(normalized)
         return if (file.isAbsolute) file else File(homePath(), normalized)
     }
 
     private fun homePath(): String {
-        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val ext = Environment.getExternalStorageDirectory()
         return when {
-            downloads != null && downloads.exists() -> downloads.absolutePath
-            Environment.getExternalStorageDirectory() != null ->
-                Environment.getExternalStorageDirectory().absolutePath
+            ext != null && ext.exists() -> ext.absolutePath
             else -> context.filesDir.absolutePath
         }
     }

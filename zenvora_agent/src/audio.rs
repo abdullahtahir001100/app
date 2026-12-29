@@ -38,10 +38,13 @@ pub struct AudioState {
     pub streaming_active: Arc<AtomicBool>,
     mic_stream: Option<cpal::Stream>,
     system_stream: Option<cpal::Stream>,
-    playback_active: Arc<AtomicBool>,
-    playback_stream: Option<cpal::Stream>,
-    playback_buf: Arc<Mutex<VecDeque<i16>>>,
-    playback_rate: Arc<AtomicU32>,
+    playback_tx: Option<std::sync::mpsc::SyncSender<PlaybackCmd>>,
+}
+
+enum PlaybackCmd {
+    Ensure(u32),
+    Pcm(u32, Vec<u8>),
+    Stop,
 }
 
 impl AudioState {
@@ -50,14 +53,42 @@ impl AudioState {
             streaming_active: Arc::new(AtomicBool::new(false)),
             mic_stream: None,
             system_stream: None,
-            playback_active: Arc::new(AtomicBool::new(false)),
-            playback_stream: None,
-            playback_buf: Arc::new(Mutex::new(VecDeque::with_capacity(8192))),
-            playback_rate: Arc::new(AtomicU32::new(48000)),
+            playback_tx: None,
         }
     }
 
+    fn ensure_playback_worker(&mut self) -> &std::sync::mpsc::SyncSender<PlaybackCmd> {
+        if self.playback_tx.is_none() {
+            let (tx, rx) = std::sync::mpsc::sync_channel::<PlaybackCmd>(128);
+            let _ = std::thread::Builder::new()
+                .name("zenvora-audio-play".to_string())
+                .spawn(move || {
+                    crate::com_runtime::init_process_com();
+                    let mut worker = PlaybackWorker::new();
+                    while let Ok(cmd) = rx.recv() {
+                        match cmd {
+                            PlaybackCmd::Ensure(rate) => {
+                                if let Err(err) = worker.ensure_playback(rate) {
+                                    eprintln!("[AUDIO] ensure_playback: {}", err);
+                                }
+                            }
+                            PlaybackCmd::Pcm(rate, pcm) => {
+                                worker.enqueue_playback(rate, &pcm);
+                            }
+                            PlaybackCmd::Stop => {
+                                worker.stop_playback();
+                            }
+                        }
+                    }
+                    worker.stop_playback();
+                });
+            self.playback_tx = Some(tx);
+        }
+        self.playback_tx.as_ref().unwrap()
+    }
+
     pub fn list_audio_devices() -> Result<Vec<Value>, String> {
+        crate::com_runtime::init_process_com();
         let host = cpal::default_host();
         let devices = host.input_devices().map_err(|e| e.to_string())?;
 
@@ -109,7 +140,10 @@ impl AudioState {
             let write_tx = write_tx.clone();
             tokio::spawn(async move {
                 let mut ticker =
-                    tokio::time::interval(std::time::Duration::from_millis(50));
+                    tokio::time::interval(std::time::Duration::from_millis(20));
+                let mut tx_accum: Vec<i16> = Vec::with_capacity(4800);
+                let mut hp_prev_in: f32 = 0.0;
+                let mut hp_prev_out: f32 = 0.0;
                 while active.load(Ordering::SeqCst) {
                     ticker.tick().await;
                     let mic_raw = drain_queue(&mic_q);
@@ -117,11 +151,20 @@ impl AudioState {
                     let mr = mic_rate.load(Ordering::Relaxed).max(1);
                     let sr = sys_rate.load(Ordering::Relaxed).max(1);
 
-                    let mic = if include_mic && !mic_raw.is_empty() {
+                    let mut mic = if include_mic && !mic_raw.is_empty() {
                         resample_linear(&mic_raw, mr, MIX_TARGET_HZ)
                     } else {
                         Vec::new()
                     };
+                    // Clean 80Hz high-pass + 2.8x soft-knee tanh voice boost so remote mic sounds close & loud
+                    for s in mic.iter_mut() {
+                        let x = *s as f32;
+                        let hp = 0.988 * (hp_prev_out + x - hp_prev_in);
+                        hp_prev_in = x;
+                        hp_prev_out = hp;
+                        let norm = (hp * 2.8) / 32768.0;
+                        *s = (norm.tanh() * 30000.0).clamp(-32767.0, 32767.0) as i16;
+                    }
                     let sys = if include_system && !sys_raw.is_empty() {
                         resample_linear(&sys_raw, sr, MIX_TARGET_HZ)
                     } else {
@@ -129,17 +172,20 @@ impl AudioState {
                     };
 
                     let mixed = mix_mono(&mic, &sys, include_mic, include_system);
-                    if mixed.is_empty() {
-                        continue;
+                    if !mixed.is_empty() {
+                        tx_accum.extend_from_slice(&mixed);
                     }
-                    // Send in ~50ms chunks (or whatever we mixed).
-                    for chunk in mixed.chunks(MIX_CHUNK_SAMPLES.max(1)) {
-                        send_pcm_frame(&write_tx, MIX_TARGET_HZ, chunk);
+                    // Emit clean fixed 40ms (1920 samples = 3840 bytes) frames — never fragmented 320-byte runts
+                    const FRAME_SAMPLES: usize = 1920;
+                    while tx_accum.len() >= FRAME_SAMPLES {
+                        let chunk: Vec<i16> = tx_accum.drain(..FRAME_SAMPLES).collect();
+                        send_pcm_frame(&write_tx, MIX_TARGET_HZ, &chunk);
                     }
                 }
             });
         }
 
+        crate::com_runtime::init_process_com();
         let host = cpal::default_host();
         let err_fn = |err| eprintln!("[AUDIO] Capture error: {}", err);
 
@@ -213,6 +259,46 @@ impl AudioState {
     }
 
     pub fn ensure_playback(&mut self, sample_rate: u32) -> Result<(), String> {
+        let tx = self.ensure_playback_worker();
+        let _ = tx.try_send(PlaybackCmd::Ensure(sample_rate));
+        Ok(())
+    }
+
+    pub fn stop_playback(&mut self) {
+        if let Some(tx) = &self.playback_tx {
+            let _ = tx.try_send(PlaybackCmd::Stop);
+        }
+    }
+
+    pub fn enqueue_playback(&mut self, sample_rate: u32, pcm: &[u8]) {
+        if pcm.len() < 2 {
+            return;
+        }
+        let tx = self.ensure_playback_worker();
+        let _ = tx.try_send(PlaybackCmd::Pcm(sample_rate, pcm.to_vec()));
+    }
+}
+
+struct PlaybackWorker {
+    playback_active: Arc<AtomicBool>,
+    playback_buffering: Arc<AtomicBool>,
+    playback_stream: Option<cpal::Stream>,
+    playback_buf: Arc<Mutex<VecDeque<i16>>>,
+    playback_rate: Arc<AtomicU32>,
+}
+
+impl PlaybackWorker {
+    fn new() -> Self {
+        Self {
+            playback_active: Arc::new(AtomicBool::new(false)),
+            playback_buffering: Arc::new(AtomicBool::new(true)),
+            playback_stream: None,
+            playback_buf: Arc::new(Mutex::new(VecDeque::with_capacity(8192))),
+            playback_rate: Arc::new(AtomicU32::new(48000)),
+        }
+    }
+
+    fn ensure_playback(&mut self, sample_rate: u32) -> Result<(), String> {
         let rate = if sample_rate >= 8000 && sample_rate <= 96000 {
             sample_rate
         } else {
@@ -253,16 +339,19 @@ impl AudioState {
 
         let buf = Arc::clone(&self.playback_buf);
         let active = Arc::clone(&self.playback_active);
+        let buffering = Arc::clone(&self.playback_buffering);
+        buffering.store(true, Ordering::SeqCst);
         let err_fn = |err| eprintln!("[AUDIO] Playback error: {}", err);
 
         let stream = match sample_format {
             cpal::SampleFormat::F32 => {
                 let buf_c = Arc::clone(&buf);
+                let buf_flag = Arc::clone(&buffering);
                 device
                     .build_output_stream(
                         &config,
                         move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                            fill_output_f32(data, channels, &buf_c);
+                            fill_output(data, channels, &buf_c, &buf_flag, hw_rate, 0.0f32, |s| s / 32768.0);
                         },
                         err_fn,
                         None,
@@ -271,11 +360,42 @@ impl AudioState {
             }
             cpal::SampleFormat::I16 => {
                 let buf_c = Arc::clone(&buf);
+                let buf_flag = Arc::clone(&buffering);
                 device
                     .build_output_stream(
                         &config,
                         move |data: &mut [i16], _: &cpal::OutputCallbackInfo| {
-                            fill_output_i16(data, channels, &buf_c);
+                            fill_output(data, channels, &buf_c, &buf_flag, hw_rate, 0i16, |s| s as i16);
+                        },
+                        err_fn,
+                        None,
+                    )
+                    .map_err(|e| format!("Failed to build output stream: {}", e))?
+            }
+            cpal::SampleFormat::I32 => {
+                let buf_c = Arc::clone(&buf);
+                let buf_flag = Arc::clone(&buffering);
+                device
+                    .build_output_stream(
+                        &config,
+                        move |data: &mut [i32], _: &cpal::OutputCallbackInfo| {
+                            fill_output(data, channels, &buf_c, &buf_flag, hw_rate, 0i32, |s| (s as i32) << 16);
+                        },
+                        err_fn,
+                        None,
+                    )
+                    .map_err(|e| format!("Failed to build output stream: {}", e))?
+            }
+            cpal::SampleFormat::U16 => {
+                let buf_c = Arc::clone(&buf);
+                let buf_flag = Arc::clone(&buffering);
+                device
+                    .build_output_stream(
+                        &config,
+                        move |data: &mut [u16], _: &cpal::OutputCallbackInfo| {
+                            fill_output(data, channels, &buf_c, &buf_flag, hw_rate, 32768u16, |s| {
+                                (s as i32 + 32768).clamp(0, 65535) as u16
+                            });
                         },
                         err_fn,
                         None,
@@ -296,7 +416,7 @@ impl AudioState {
         Ok(())
     }
 
-    pub fn stop_playback(&mut self) {
+    fn stop_playback(&mut self) {
         self.playback_active.store(false, Ordering::SeqCst);
         self.playback_stream = None;
         if let Ok(mut q) = self.playback_buf.lock() {
@@ -305,7 +425,7 @@ impl AudioState {
         println!("[AUDIO] Speaker playback stopped");
     }
 
-    pub fn enqueue_playback(&mut self, sample_rate: u32, pcm: &[u8]) {
+    fn enqueue_playback(&mut self, sample_rate: u32, pcm: &[u8]) {
         if pcm.len() < 2 {
             return;
         }
@@ -584,43 +704,48 @@ fn send_pcm_frame(write_tx: &mpsc::UnboundedSender<Message>, sample_rate: u32, s
     let _ = write_tx.send(Message::Binary(payload));
 }
 
-fn fill_output_f32(data: &mut [f32], channels: u16, buf: &Arc<Mutex<VecDeque<i16>>>) {
+fn fill_output<T: Copy>(
+    data: &mut [T],
+    channels: u16,
+    buf: &Arc<Mutex<VecDeque<i16>>>,
+    buffering: &Arc<AtomicBool>,
+    hw_rate: u32,
+    silence: T,
+    convert: impl Fn(f32) -> T,
+) {
     let ch = channels.max(1) as usize;
     let frames = data.len() / ch;
     let mut q = match buf.lock() {
         Ok(g) => g,
         Err(_) => {
-            for s in data.iter_mut() {
-                *s = 0.0;
-            }
+            data.fill(silence);
             return;
         }
     };
+    let prebuf = ((hw_rate as usize) * 40 / 1000).max(960); // 40ms jitter buffer
+    if buffering.load(Ordering::Relaxed) {
+        if q.len() < prebuf {
+            data.fill(silence);
+            return;
+        }
+        buffering.store(false, Ordering::Relaxed);
+    }
+    if q.is_empty() {
+        buffering.store(true, Ordering::Relaxed);
+        data.fill(silence);
+        return;
+    }
+    let mut last = 0.0f32;
     for f in 0..frames {
-        let sample = q.pop_front().unwrap_or(0);
-        let v = sample as f32 / 32768.0;
+        let v = if let Some(sample) = q.pop_front() {
+            last = sample as f32;
+            convert(last)
+        } else {
+            last *= 0.90;
+            convert(last)
+        };
         for c in 0..ch {
             data[f * ch + c] = v;
-        }
-    }
-}
-
-fn fill_output_i16(data: &mut [i16], channels: u16, buf: &Arc<Mutex<VecDeque<i16>>>) {
-    let ch = channels.max(1) as usize;
-    let frames = data.len() / ch;
-    let mut q = match buf.lock() {
-        Ok(g) => g,
-        Err(_) => {
-            for s in data.iter_mut() {
-                *s = 0;
-            }
-            return;
-        }
-    };
-    for f in 0..frames {
-        let sample = q.pop_front().unwrap_or(0);
-        for c in 0..ch {
-            data[f * ch + c] = sample;
         }
     }
 }

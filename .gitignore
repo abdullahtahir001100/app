@@ -68,3 +68,12 @@ zenvora_agent/target.nosync/
 
 *.app/
 .next/
+
+# Flutter
+zenvora-flutter/.dart_tool/
+zenvora-flutter/.packages
+zenvora-flutter/build/
+zenvora-flutter/.flutter-plugins
+zenvora-flutter/.flutter-plugins-dependencies
+zenvora-flutter/android/.gradle/
+zenvora-flutter/android/app/build/

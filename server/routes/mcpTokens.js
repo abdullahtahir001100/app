@@ -67,15 +67,30 @@ router.delete('/tokens/:id', async (req, res) => {
 // User's own MCP request & reply logs
 router.get('/logs', async (req, res) => {
     try {
-        const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
-        const query = { userId: req.user.id };
+        const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 200));
+        const seeAll = req.user.role === 'admin' && req.user.adminUnlocked === true;
+        const query = seeAll ? {} : { userId: req.user.id };
         if (req.query.status === 'ok' || req.query.status === 'error') {
             query.status = req.query.status;
         }
         if (req.query.tool) {
             query.toolName = String(req.query.tool).trim();
         }
-        const logs = await McpLog.find(query).sort({ createdAt: -1 }).limit(limit).lean();
+        if (req.query.deviceId) {
+            query.deviceId = String(req.query.deviceId).trim();
+        }
+        const rawLogs = await McpLog.find(query).sort({ createdAt: -1 }).limit(limit).lean();
+        const logs = rawLogs.map((l) => ({
+            ...l,
+            id: String(l._id || l.id || ''),
+            method: l.method || 'tools/call',
+            toolName: l.toolName || l.tool || l.method || 'mcp_tool',
+            status: l.status || 'ok',
+            success: l.status !== 'error',
+            durationMs: Number(l.durationMs || 0),
+            deviceId: String(l.deviceId || l.args?.deviceId || l.request?.deviceId || ''),
+            createdAt: l.createdAt,
+        }));
         return res.json({ success: true, count: logs.length, logs });
     } catch (err) {
         return res.status(500).json({ success: false, message: err.message });

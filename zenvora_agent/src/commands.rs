@@ -400,14 +400,51 @@ pub fn capture_jpeg_from_worker(worker: &crate::camera_worker::CameraWorker) -> 
 
 fn resize_rgb_buffer(img_buf: &ImageBuffer<Rgb<u8>, Vec<u8>>, max_width: u32) -> ImageBuffer<Rgb<u8>, Vec<u8>> {
     let (width, height) = img_buf.dimensions();
-    if width <= max_width {
+    if width <= max_width || width == 0 || height == 0 {
         return img_buf.clone();
     }
 
     let new_width = max_width;
     let new_height = ((height as f32) * (max_width as f32 / width as f32)).max(1.0) as u32;
-    // Native resize — the old per-pixel loop stalled the agent after a few hundred frames.
-    image::imageops::resize(img_buf, new_width, new_height, FilterType::Triangle)
+    let row_bytes = (new_width as usize).saturating_mul(3);
+    let mut dst = vec![0u8; row_bytes.saturating_mul(new_height as usize)];
+    let src = img_buf.as_raw();
+
+    let x_ratio = ((width as u64) << 16) / (new_width as u64);
+    let y_ratio = ((height as u64) << 16) / (new_height as u64);
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 4);
+    let rows_per_chunk = ((new_height as usize) + threads - 1) / threads;
+
+    std::thread::scope(|s| {
+        for (chunk_idx, out_chunk) in dst.chunks_mut(rows_per_chunk * row_bytes).enumerate() {
+            let start_y = chunk_idx * rows_per_chunk;
+            s.spawn(move || {
+                let chunk_rows = out_chunk.len() / row_bytes;
+                for local_y in 0..chunk_rows {
+                    let y = (start_y + local_y) as u64;
+                    let src_y = ((y * y_ratio) >> 16) as usize;
+                    let src_row = src_y * (width as usize) * 3;
+                    let out_row = &mut out_chunk[local_y * row_bytes..(local_y + 1) * row_bytes];
+                    for x in 0..new_width as usize {
+                        let src_x = (((x as u64) * x_ratio) >> 16) as usize;
+                        let off = src_row + src_x * 3;
+                        if off + 3 <= src.len() {
+                            let d = x * 3;
+                            out_row[d] = src[off];
+                            out_row[d + 1] = src[off + 1];
+                            out_row[d + 2] = src[off + 2];
+                        }
+                    }
+                }
+            });
+        }
+    });
+
+    ImageBuffer::from_raw(new_width, new_height, dst)
+        .unwrap_or_else(|| image::imageops::resize(img_buf, new_width, new_height, FilterType::Triangle))
 }
 
 fn resize_and_encode_jpeg(img_buf: &ImageBuffer<Rgb<u8>, Vec<u8>>, max_width: u32) -> Vec<u8> {

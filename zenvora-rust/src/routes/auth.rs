@@ -1067,6 +1067,8 @@ async fn rotate_pairing(State(state): State<AppState>, auth: AuthUser) -> impl I
     Json(json!({
         "success": true,
         "code": 206,
+        "pairingToken": pt,
+        "pairingUserId": puid,
         "user": {
             "id": auth.id,
             "pairingToken": pt,
@@ -1080,8 +1082,37 @@ async fn update_pairing(
     auth: AuthUser,
     Json(body): Json<PairingUpdateReq>,
 ) -> impl IntoResponse {
-    let pt = body.pairing_token.unwrap_or_else(random_pairing_token);
-    let puid = body.pairing_user_id.unwrap_or_else(random_pairing_user_id);
+    let pt = body
+        .pairing_token
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(random_pairing_token);
+    let puid = body
+        .pairing_user_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(random_pairing_user_id);
+
+    let taken: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT id FROM users WHERE id <> $1 AND (pairing_token = $2 OR pairing_user_id = $3) LIMIT 1",
+    )
+    .bind(auth.id)
+    .bind(&pt)
+    .bind(&puid)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+
+    if taken.is_some() {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "success": false,
+                "message": "Already taken by another user. Please choose different pairing tokens."
+            })),
+        );
+    }
 
     let res = sqlx::query(
         "UPDATE users SET pairing_token = $1, pairing_user_id = $2, updated_at = NOW() WHERE id = $3",
@@ -1098,6 +1129,8 @@ async fn update_pairing(
             Json(json!({
                 "success": true,
                 "code": 207,
+                "pairingToken": pt,
+                "pairingUserId": puid,
                 "user": { "id": auth.id, "pairingToken": pt, "pairingUserId": puid }
             })),
         ),
@@ -1170,7 +1203,7 @@ async fn forgot_password(
         let to_email = email.clone();
         let app_url = std::env::var("NEXT_PUBLIC_APP_URL")
             .or_else(|_| std::env::var("ZENVORA_API_URL"))
-            .unwrap_or_else(|_| "http://192.168.100.32:3000".to_string())
+            .unwrap_or_else(|_| "http://10.100.100.70:3000".to_string())
             .trim_end_matches('/')
             .to_string();
         let from_name = std::env::var("SMTP_FROM_NAME").unwrap_or_else(|_| "Zenvora".to_string());

@@ -32,6 +32,8 @@ const FILE_ACTION_TOKENS: &[&str] = &[
     "FILE_SET_METADATA",
     "FILE_GET_PERMISSIONS",
     "FILE_SET_PERMISSIONS",
+    "FILE_VIDEO_THUMB",
+    "FILE_IMAGE_THUMB",
 ];
 
 pub fn router() -> Router<AppState> {
@@ -622,6 +624,7 @@ async fn exec_file_command(
     let request_id = Uuid::new_v4().to_string();
     if let Some(obj) = payload.as_object_mut() {
         obj.insert("request_id".to_string(), Value::String(request_id.clone()));
+        obj.insert("_requestId".to_string(), Value::String(request_id.clone()));
     }
 
     let (tx_waiter, rx_waiter) = oneshot::channel::<Value>();

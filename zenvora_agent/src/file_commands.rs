@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -564,12 +564,13 @@ fn list_directory(path: &Path, meta_store: &MetaStore) -> Result<Vec<Value>, Str
     Ok(items)
 }
 
-pub fn handle_file_command(packet: IncomingPacket, state: &mut FileState) -> Option<CommandResponse> {
+pub fn handle_file_command(packet: IncomingPacket, state: &FileState) -> Option<CommandResponse> {
     println!("[RUST AGENT] File action: {}", packet.action);
 
     let payload = &packet.payload;
     let request_id = payload
         .get("_requestId")
+        .or_else(|| payload.get("request_id"))
         .and_then(|v| v.as_str())
         .map(String::from);
     let path_raw = payload
@@ -662,33 +663,237 @@ pub fn handle_file_command(packet: IncomingPacket, state: &mut FileState) -> Opt
             response_data = json!({ "path": path_to_forward_slash(&resolved) });
             Ok(())
         }
+        "FILE_IMAGE_THUMB" => {
+            let resolved = state.guard.resolve(path_raw)?;
+            if !resolved.is_file() {
+                return Err("Not an image file.".into());
+            }
+            let tmp_dir = std::env::temp_dir().join("zenvora_ithumbs");
+            let _ = fs::create_dir_all(&tmp_dir);
+            let ts = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let out_jpg = tmp_dir.join(format!("it_{}_{}.jpg", std::process::id(), ts));
+            let mut extracted = false;
+
+            #[cfg(target_os = "macos")]
+            {
+                let sips = std::process::Command::new("sips")
+                    .args(["-Z", "260", "-s", "format", "jpeg", "-s", "formatOptions", "62"])
+                    .arg(&resolved)
+                    .arg("--out")
+                    .arg(&out_jpg)
+                    .output();
+                if let Ok(o) = sips {
+                    if o.status.success() && out_jpg.is_file() {
+                        if let Ok(bytes) = fs::read(&out_jpg) {
+                            let _ = fs::remove_file(&out_jpg);
+                            response_data = json!({
+                                "path": path_to_forward_slash(&resolved),
+                                "content_b64": STANDARD.encode(&bytes),
+                            });
+                            extracted = true;
+                        }
+                    }
+                }
+            }
+
+            if !extracted {
+                let ff = std::process::Command::new("ffmpeg")
+                    .args(["-y", "-i"])
+                    .arg(&resolved)
+                    .args(["-vf", "scale=260:-1", "-q:v", "7"])
+                    .arg(&out_jpg)
+                    .output();
+                if let Ok(o) = ff {
+                    if o.status.success() && out_jpg.is_file() {
+                        if let Ok(bytes) = fs::read(&out_jpg) {
+                            let _ = fs::remove_file(&out_jpg);
+                            response_data = json!({
+                                "path": path_to_forward_slash(&resolved),
+                                "content_b64": STANDARD.encode(&bytes),
+                            });
+                            extracted = true;
+                        }
+                    }
+                }
+            }
+
+            if !extracted {
+                let meta_len = fs::metadata(&resolved).map(|m| m.len()).unwrap_or(u64::MAX);
+                if meta_len <= 512 * 1024 {
+                    if let Ok(bytes) = fs::read(&resolved) {
+                        response_data = json!({
+                            "path": path_to_forward_slash(&resolved),
+                            "content_b64": STANDARD.encode(&bytes),
+                        });
+                        extracted = true;
+                    }
+                }
+            }
+
+            if !extracted {
+                return Err("Could not generate image thumbnail.".into());
+            }
+            Ok(())
+        }
+        "FILE_VIDEO_THUMB" => {
+            let resolved = state.guard.resolve(path_raw)?;
+            if !resolved.is_file() {
+                return Err("Not a video file.".into());
+            }
+            let tmp_dir = std::env::temp_dir().join("zenvora_vthumbs");
+            let _ = fs::create_dir_all(&tmp_dir);
+            let ts = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let out_jpg = tmp_dir.join(format!("vt_{}_{}.jpg", std::process::id(), ts));
+            let mut extracted = false;
+
+            #[cfg(target_os = "macos")]
+            {
+                let status = std::process::Command::new("qlmanage")
+                    .args(["-t", "-s", "280", "-o"])
+                    .arg(&tmp_dir)
+                    .arg(&resolved)
+                    .output();
+                if status.is_ok() {
+                    if let Some(fname) = resolved.file_name().and_then(|n| n.to_str()) {
+                        let ql_png = tmp_dir.join(format!("{}.png", fname));
+                        if ql_png.is_file() {
+                            let sips = std::process::Command::new("sips")
+                                .args(["-Z", "280", "-s", "format", "jpeg", "-s", "formatOptions", "62"])
+                                .arg(&ql_png)
+                                .arg("--out")
+                                .arg(&out_jpg)
+                                .output();
+                            if let Ok(o) = sips {
+                                if o.status.success() && out_jpg.is_file() {
+                                    if let Ok(bytes) = fs::read(&out_jpg) {
+                                        let _ = fs::remove_file(&out_jpg);
+                                        let _ = fs::remove_file(&ql_png);
+                                        response_data = json!({
+                                            "path": path_to_forward_slash(&resolved),
+                                            "content_b64": STANDARD.encode(&bytes),
+                                        });
+                                        extracted = true;
+                                    }
+                                }
+                            }
+                            if !extracted {
+                                if let Ok(bytes) = fs::read(&ql_png) {
+                                    let _ = fs::remove_file(&ql_png);
+                                    response_data = json!({
+                                        "path": path_to_forward_slash(&resolved),
+                                        "content_b64": STANDARD.encode(&bytes),
+                                    });
+                                    extracted = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !extracted {
+                let ff = std::process::Command::new("ffmpeg")
+                    .args(["-y", "-ss", "00:00:00.5", "-i"])
+                    .arg(&resolved)
+                    .args(["-vframes", "1", "-vf", "scale=280:-1", "-q:v", "7"])
+                    .arg(&out_jpg)
+                    .output();
+                if let Ok(o) = ff {
+                    if o.status.success() && out_jpg.is_file() {
+                        if let Ok(bytes) = fs::read(&out_jpg) {
+                            let _ = fs::remove_file(&out_jpg);
+                            response_data = json!({
+                                "path": path_to_forward_slash(&resolved),
+                                "content_b64": STANDARD.encode(&bytes),
+                            });
+                            extracted = true;
+                        }
+                    }
+                }
+            }
+
+            if !extracted {
+                return Err("Video thumbnail unavailable.".into());
+            }
+            Ok(())
+        }
         "FILE_DOWNLOAD" => {
             let resolved = state.guard.resolve(path_raw)?;
             if resolved.is_dir() {
                 return Err("Download a file, not a folder. Use compress for folders.".into());
             }
             let size = fs::metadata(&resolved).map_err(|e| e.to_string())?.len();
-            let mut data = Vec::new();
-            File::open(&resolved)
-                .and_then(|mut f| f.read_to_end(&mut data))
-                .map_err(|e| format!("Read failed: {}", e))?;
+            let offset = payload.get("offset").and_then(|v| v.as_u64());
+            let req_len = payload.get("length").and_then(|v| v.as_u64());
 
-            if size <= MAX_INLINE_DOWNLOAD {
+            if offset.is_some() || req_len.is_some() {
+                let off = offset.unwrap_or(0);
+                if off >= size && size > 0 {
+                    response_data = json!({
+                        "path": path_to_forward_slash(&resolved),
+                        "name": resolved.file_name().map(|n| n.to_string_lossy().to_string()),
+                        "size": size,
+                        "offset": off,
+                        "chunk_size": 0,
+                        "eof": true,
+                        "content_b64": "",
+                        "inline": true,
+                    });
+                    return Ok(());
+                }
+                let max_chunk = MAX_INLINE_DOWNLOAD;
+                let want = req_len.unwrap_or(2 * 1024 * 1024).min(max_chunk);
+                let avail = size.saturating_sub(off);
+                let to_read = want.min(avail) as usize;
+                let mut buf = vec![0u8; to_read];
+                let mut file = File::open(&resolved).map_err(|e| format!("Open failed: {}", e))?;
+                if off > 0 {
+                    file.seek(SeekFrom::Start(off))
+                        .map_err(|e| format!("Seek failed: {}", e))?;
+                }
+                let n = file.read(&mut buf).map_err(|e| format!("Read failed: {}", e))?;
+                buf.truncate(n);
                 response_data = json!({
                     "path": path_to_forward_slash(&resolved),
                     "name": resolved.file_name().map(|n| n.to_string_lossy().to_string()),
                     "size": size,
+                    "offset": off,
+                    "chunk_size": n,
+                    "eof": off + (n as u64) >= size,
+                    "content_b64": STANDARD.encode(&buf),
+                    "inline": true,
+                });
+                return Ok(());
+            }
+
+            if size <= MAX_INLINE_DOWNLOAD {
+                let mut data = Vec::with_capacity(size as usize);
+                File::open(&resolved)
+                    .and_then(|mut f| f.read_to_end(&mut data))
+                    .map_err(|e| format!("Read failed: {}", e))?;
+                response_data = json!({
+                    "path": path_to_forward_slash(&resolved),
+                    "name": resolved.file_name().map(|n| n.to_string_lossy().to_string()),
+                    "size": size,
+                    "eof": true,
                     "content_b64": STANDARD.encode(&data),
                     "inline": true,
                 });
             } else {
+                // Large file (>4MB, up to 10GB+): caller should fetch with offset/length chunks.
                 response_data = json!({
                     "path": path_to_forward_slash(&resolved),
                     "name": resolved.file_name().map(|n| n.to_string_lossy().to_string()),
                     "size": size,
                     "inline": false,
+                    "chunked_supported": true,
                 });
-                binary = Some(data);
             }
             Ok(())
         }

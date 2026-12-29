@@ -72,7 +72,7 @@ async fn query_logs(
          WHERE ($1 OR user_id = $2)
            AND ($3::text IS NULL OR device_id = $3)
            AND ($4::text IS NULL OR event_type = $4)
-           AND event_type NOT IN ('app_session', 'browser_session')
+           AND ($4::text IS NOT NULL OR event_type NOT IN ('app_session', 'browser_session', 'call', 'sms', 'contact'))
          ORDER BY recorded_at DESC
          LIMIT $5",
     )
@@ -104,6 +104,16 @@ async fn query_logs(
                     .or_else(|| url.clone())
                     .or_else(|| win_out.clone())
                     .unwrap_or_default();
+                let entry = payload.get("entry");
+                let e_str = |k: &str| -> Option<String> {
+                    l_str(k).or_else(|| {
+                        entry
+                            .and_then(|v| v.get(k))
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.is_empty())
+                            .map(String::from)
+                    })
+                };
                 let ts = recorded_at.to_rfc3339();
                 json!({
                     "id": id,
@@ -123,6 +133,13 @@ async fn query_logs(
                     "title": title,
                     "url": url,
                     "details": details_out,
+                    "number": e_str("number").or_else(|| e_str("phoneNumber")),
+                    "phone": e_str("phone").or_else(|| e_str("number")),
+                    "contactName": e_str("contactName").or_else(|| e_str("name")),
+                    "callType": e_str("callType").or_else(|| e_str("type")),
+                    "duration": live.and_then(|v| v.get("duration")).cloned().or_else(|| entry.and_then(|v| v.get("duration")).cloned()),
+                    "sender": e_str("sender").or_else(|| e_str("address")),
+                    "body": e_str("body").or_else(|| e_str("message")),
                     "metadata": payload.get("metadata").cloned().unwrap_or_else(|| json!({})),
                     "payload": payload,
                     "timestamp": ts,

@@ -536,7 +536,7 @@ pub fn dispatch_command(packet: IncomingPacket, agent: &mut AgentState) -> Optio
     } else if is_shell_action(&packet.action) {
         handle_shell_command(packet, &mut agent.shell)
     } else if is_file_action(&packet.action) {
-        handle_file_command(packet, &mut agent.files)
+        handle_file_command(packet, &agent.files)
     } else if is_screen_action(&packet.action) {
         handle_screen_command(packet, &mut agent.screen)
     } else if is_audio_action(&packet.action) {

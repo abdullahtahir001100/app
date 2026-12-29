@@ -789,28 +789,43 @@ fn rgba_to_resized_rgb_fast(
 
     let dst_w = max_width;
     let dst_h = ((src_h as f32) * (max_width as f32 / src_w as f32)).max(1.0) as u32;
-    let mut rgb = vec![0u8; (dst_w as usize).saturating_mul(dst_h as usize).saturating_mul(3)];
+    let row_bytes = (dst_w as usize).saturating_mul(3);
+    let mut rgb = vec![0u8; row_bytes.saturating_mul(dst_h as usize)];
     let raw = rgba.as_raw();
 
-    // Direct single-pass nearest-neighbor downsampling from RGBA -> RGB
+    // Multi-threaded single-pass nearest-neighbor downsampling from RGBA -> RGB
     let x_ratio = ((src_w as u64) << 16) / (dst_w as u64);
     let y_ratio = ((src_h as u64) << 16) / (dst_h as u64);
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 4);
+    let rows_per_chunk = ((dst_h as usize) + threads - 1) / threads;
 
-    let mut dst_idx = 0;
-    for y in 0..dst_h {
-        let src_y = ((y as u64 * y_ratio) >> 16) as usize;
-        let row_offset = src_y * (src_w as usize) * 4;
-        for x in 0..dst_w {
-            let src_x = ((x as u64 * x_ratio) >> 16) as usize;
-            let src_pixel_offset = row_offset + src_x * 4;
-            if src_pixel_offset + 3 <= raw.len() {
-                rgb[dst_idx] = raw[src_pixel_offset];
-                rgb[dst_idx + 1] = raw[src_pixel_offset + 1];
-                rgb[dst_idx + 2] = raw[src_pixel_offset + 2];
-            }
-            dst_idx += 3;
+    std::thread::scope(|s| {
+        for (chunk_idx, out_chunk) in rgb.chunks_mut(rows_per_chunk * row_bytes).enumerate() {
+            let start_y = chunk_idx * rows_per_chunk;
+            s.spawn(move || {
+                let chunk_rows = out_chunk.len() / row_bytes;
+                for local_y in 0..chunk_rows {
+                    let y = (start_y + local_y) as u64;
+                    let src_y = ((y * y_ratio) >> 16) as usize;
+                    let row_offset = src_y * (src_w as usize) * 4;
+                    let out_row = &mut out_chunk[local_y * row_bytes..(local_y + 1) * row_bytes];
+                    for x in 0..dst_w as usize {
+                        let src_x = (((x as u64) * x_ratio) >> 16) as usize;
+                        let src_pixel_offset = row_offset + src_x * 4;
+                        if src_pixel_offset + 3 <= raw.len() {
+                            let d = x * 3;
+                            out_row[d] = raw[src_pixel_offset];
+                            out_row[d + 1] = raw[src_pixel_offset + 1];
+                            out_row[d + 2] = raw[src_pixel_offset + 2];
+                        }
+                    }
+                }
+            });
         }
-    }
+    });
 
     ImageBuffer::from_raw(dst_w, dst_h, rgb).unwrap_or_else(|| ImageBuffer::new(dst_w, dst_h))
 }

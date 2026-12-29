@@ -86,9 +86,14 @@ object AgentPrefs {
         }
     }
 
-    fun apiUrl(context: Context): String =
-        prefs(context).getString(KEY_API, DEFAULT_API_URL)?.trim().orEmpty()
-            .ifBlank { DEFAULT_API_URL }
+    fun apiUrl(context: Context): String {
+        val raw = prefs(context).getString(KEY_API, DEFAULT_API_URL)?.trim().orEmpty()
+        if (raw.isBlank() || raw.contains("10.100.100.70") || raw.contains("10.214.47.139")) {
+            setApiUrl(context, DEFAULT_API_URL)
+            return DEFAULT_API_URL
+        }
+        return raw
+    }
 
     fun setApiUrl(context: Context, url: String) {
         prefs(context).edit().putString(KEY_API, url.trim()).apply()

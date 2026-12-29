@@ -36,6 +36,12 @@ const {
 const { recordDeviceMedia, recordDeviceAudio } = require('./mcpMediaRecorder');
 const mcpAutomation = require('./mcpAutomationService');
 const { registerAdvancedMcpTools } = require('./mcpAdvancedTools');
+const {
+    createTicket,
+    buildBootstrapCommand,
+    buildBootstrapCommandMac,
+    buildBootstrapCommandLinux,
+} = require('./bootstrapTicketService');
 
 const WORKSPACE_ROOT = path.resolve(__dirname, '../..');
 
@@ -109,10 +115,218 @@ function assertDestructiveAllowed(ctx, confirm, actionName) {
 }
 
 function createZenvoraMcpServer(authCtx) {
-    const server = new McpServer({
-        name: 'zenvora-mcp',
-        version: '1.0.0',
-    });
+    const server = new McpServer(
+        {
+            name: 'zenvora-mcp',
+            version: '2.0.0',
+        },
+        {
+            instructions:
+                'You are connected to Zenvora — a unified remote device control, monitoring, and automation platform for Windows, macOS, Linux, and Android.\n\n' +
+                'Core workflows:\n' +
+                '1. Onboarding, Pairing & Installation: Call `get_zenvora_guide` for full instructions, `get_pairing_info` for live pairingToken/pairingUserId/server URLs, `generate_install_cli` (platform: windows|mac|linux) for one-line CLI install commands (`iex(irm ...)` on Windows, `curl -sL ... | bash` on macOS/Linux), and `get_gui_download_links` for Windows GUI (.exe) and Android Full/Auto-Config APK direct downloads.\n' +
+                '2. Fleet Inspection: Call `list_devices` first to get exact `deviceId` and live online/offline status, then inspect telemetry, files, shell, screenshots, camera, activity logs, notifications, calls/SMS, and contacts.\n' +
+                '3. Always give clear, actionable responses and provide exact CLI commands or clickable GUI download links whenever the user asks how to pair or install an agent.',
+        }
+    );
+
+    const resolveApiBase = () =>
+        String(process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || 'http://192.168.100.32:3000').replace(/\/+$/, '');
+    const resolveGatewayUrl = () => {
+        const api = resolveApiBase();
+        return `${api.replace(/^http/, 'ws').replace(':3000', ':3001')}/ws/gateway`;
+    };
+
+    // ------------------------------------------------------------------
+    // 0. Core Onboarding, Pairing, CLI & GUI Deployment Tools
+    // ------------------------------------------------------------------
+    server.tool(
+        'get_zenvora_guide',
+        'Get complete Zenvora instructions, architecture overview, pairing steps, CLI/GUI/APK install guides, and troubleshooting help.',
+        {
+            topic: z.string().optional().describe('overview | pairing | windows | mac | linux | android | troubleshooting | all'),
+        },
+        async ({ topic }) =>
+            withTool(authCtx, 'get_zenvora_guide', null, { topic }, async () => {
+                const apiBase = resolveApiBase();
+                const gatewayUrl = resolveGatewayUrl();
+                return okJson({
+                    platform: 'Zenvora Remote Device Control & MCP Core',
+                    topic: topic || 'all',
+                    server: { apiUrl: apiBase, gatewayUrl },
+                    overview: 'Zenvora connects Windows, macOS, Linux, and Android devices to your dashboard and AI agents via a high-speed WebSocket gateway and MCP server.',
+                    howToPair: [
+                        '1. Call `get_pairing_info` to fetch your 6-digit Pairing Token and Pairing User ID.',
+                        '2. For desktop (Windows / macOS / Linux): call `generate_install_cli` with platform="windows"|"mac"|"linux" and run the returned command in PowerShell or Terminal.',
+                        '3. For Windows GUI or Android APK: call `get_gui_download_links` to get direct Full or Auto-Config download links.',
+                        '4. Verify connection by calling `list_devices`.',
+                    ],
+                    platforms: {
+                        windows: {
+                            cli: 'Run `iex(irm "<apiBase>/r/<CODE>")` in PowerShell (generate via `generate_install_cli`).',
+                            gui: 'Download ZenvoraAgent.exe via `get_gui_download_links` (Full GUI or Auto-Config).',
+                        },
+                        mac: {
+                            cli: 'Run `curl -sL "<apiBase>/r/<CODE>?os=mac" | bash` in Terminal (generate via `generate_install_cli`).',
+                        },
+                        linux: {
+                            cli: 'Run `curl -sL "<apiBase>/r/<CODE>?os=linux" | bash` in Bash (generate via `generate_install_cli`).',
+                        },
+                        android: {
+                            apk: 'Download Full APK or Auto-Config APK via `get_gui_download_links(platform="android", autoConfig=true)`.',
+                        },
+                    },
+                });
+            })
+    );
+
+    server.tool(
+        'get_pairing_info',
+        'Get the authenticated user live pairingToken, pairingUserId, API URL, Gateway WebSocket URL, and pairing instructions.',
+        {},
+        async () =>
+            withTool(authCtx, 'get_pairing_info', null, {}, async () => {
+                const dbUser = await User.findById(authCtx.userId).select('email pairingToken pairingUserId').lean();
+                return okJson({
+                    email: dbUser?.email || authCtx.email,
+                    pairingToken: dbUser?.pairingToken || '',
+                    pairingUserId: dbUser?.pairingUserId || String(authCtx.userId),
+                    apiUrl: resolveApiBase(),
+                    gatewayUrl: resolveGatewayUrl(),
+                    nextSteps: [
+                        'Call `generate_install_cli` with platform="windows"|"mac"|"linux" for a 1-line CLI installer.',
+                        'Call `get_gui_download_links` for Windows GUI (.exe) and Android Full / Auto-Config APK links.',
+                    ],
+                });
+            })
+    );
+
+    server.tool(
+        'generate_install_cli',
+        'Generate a live 15-minute one-line CLI installer command (PowerShell for Windows, curl|bash for macOS/Linux) pre-configured with the user pairing credentials.',
+        {
+            platform: z.enum(['windows', 'mac', 'linux']).optional().describe('Target OS (default: windows)'),
+        },
+        async ({ platform }) =>
+            withTool(authCtx, 'generate_install_cli', null, { platform }, async () => {
+                const plat = (platform || 'windows').toLowerCase();
+                const dbUser = await User.findById(authCtx.userId).select('pairingToken pairingUserId').lean();
+                const pairingToken = String(dbUser?.pairingToken || '').trim();
+                const pairingUserId = String(dbUser?.pairingUserId || authCtx.userId).trim();
+                if (!pairingToken) {
+                    throw Object.assign(new Error('Pairing token not configured for this account.'), { status: 400 });
+                }
+                const apiBase = resolveApiBase();
+                const gatewayUrl = resolveGatewayUrl();
+                const ticket = createTicket({
+                    userId: authCtx.userId,
+                    pairingToken,
+                    pairingUserId,
+                    sessionId: `mcp-${Date.now().toString(36)}`,
+                    apiBase,
+                    gatewayUrl,
+                    downloadUrl: `${apiBase}/api/agent/download`,
+                });
+                const command =
+                    plat === 'mac'
+                        ? buildBootstrapCommandMac(apiBase, ticket.code)
+                        : plat === 'linux'
+                        ? buildBootstrapCommandLinux(apiBase, ticket.code)
+                        : buildBootstrapCommand(apiBase, ticket.code);
+                return okJson({
+                    platform: plat,
+                    code: ticket.code,
+                    command,
+                    expiresAt: new Date(ticket.expiresAt).toISOString(),
+                    instructions:
+                        plat === 'windows'
+                            ? 'Open Windows PowerShell, paste the command, and press Enter.'
+                            : 'Open Terminal, paste the command, and press Enter.',
+                });
+            })
+    );
+
+    server.tool(
+        'get_gui_download_links',
+        'Get direct download links for Zenvora GUI installers (Windows .exe, Android Full APK, Android Auto-Config APK with embedded pairing, macOS, Linux).',
+        {
+            platform: z.enum(['windows', 'android', 'mac', 'linux', 'all']).optional().describe('Target platform (default: all)'),
+            autoConfig: z.boolean().optional().describe('Include auto-config pairing parameters in URL (default: true)'),
+        },
+        async ({ platform, autoConfig }) =>
+            withTool(authCtx, 'get_gui_download_links', null, { platform, autoConfig }, async () => {
+                const plat = (platform || 'all').toLowerCase();
+                const wantAuto = autoConfig !== false;
+                const dbUser = await User.findById(authCtx.userId).select('pairingToken pairingUserId').lean();
+                const pairingToken = String(dbUser?.pairingToken || '').trim();
+                const pairingUserId = String(dbUser?.pairingUserId || authCtx.userId).trim();
+                const apiBase = resolveApiBase();
+                const acQs =
+                    wantAuto && pairingToken
+                        ? `&autoConfig=1&pairingToken=${encodeURIComponent(pairingToken)}&userId=${encodeURIComponent(pairingUserId)}&serverUrl=${encodeURIComponent(apiBase)}`
+                        : '';
+                const links = {
+                    windows: {
+                        fullGui: `${apiBase}/api/agent/download?platform=windows&variant=full`,
+                        autoConfigGui: `${apiBase}/api/agent/download?platform=windows&variant=full${acQs}`,
+                    },
+                    android: {
+                        fullApk: `${apiBase}/api/agent/download?platform=android&variant=full`,
+                        autoConfigApk: `${apiBase}/api/agent/download?platform=android&variant=full${acQs}`,
+                        liteApk: `${apiBase}/api/agent/download?platform=android&variant=lite`,
+                    },
+                    mac: { binary: `${apiBase}/api/agent/download?platform=mac` },
+                    linux: { binary: `${apiBase}/api/agent/download?platform=linux` },
+                };
+                return okJson(plat === 'all' ? { platform: 'all', links } : { platform: plat, links: links[plat] });
+            })
+    );
+
+    server.tool(
+        'download_file_chunked',
+        'Download any file (binary, video, image, zip, apk, pdf, text) from a connected device in byte-range chunks (same chunked engine as File Manager). Call repeatedly with nextOffset until hasMore is false.',
+        {
+            deviceId: z.string().describe('Target device ID'),
+            path: z.string().describe('Absolute path of the file on the remote device'),
+            offset: z.number().int().min(0).optional().describe('Byte offset to start reading from (default: 0)'),
+            chunkSize: z.number().int().min(4096).max(2097152).optional().describe('Chunk size in bytes (default: 524288 = 512KB, max: 2097152 = 2MB)'),
+        },
+        async ({ deviceId, path: filePath, offset = 0, chunkSize = 524288 }) =>
+            withTool(authCtx, 'download_file_chunked', deviceId, { path: filePath, offset, chunkSize }, async () => {
+                assertMcpPage(authCtx, 'files', 'read:files');
+                await assertDeviceOwnership(authCtx, deviceId);
+                const pkt = await dispatchAndWait(
+                    deviceId,
+                    'FILE_DOWNLOAD',
+                    { path: filePath, offset, length: chunkSize },
+                    { timeoutMs: 20000 }
+                );
+                const fr = pkt?.file_result || pkt || {};
+                if (fr.error) {
+                    throw Object.assign(new Error(String(fr.error)), { status: 400 });
+                }
+                const b64 = String(fr.content_b64 || '');
+                const totalSize = Number(fr.size || 0);
+                const bytesRead = Number(fr.bytes_read || fr.length || Math.floor((b64.length * 3) / 4));
+                const nextOffset = offset + bytesRead;
+                const hasMore =
+                    typeof fr.has_more === 'boolean'
+                        ? fr.has_more
+                        : totalSize > 0 && nextOffset < totalSize && bytesRead > 0;
+                return okJson({
+                    deviceId,
+                    path: filePath,
+                    offset,
+                    chunkSize,
+                    bytesRead,
+                    totalSize,
+                    hasMore,
+                    nextOffset: hasMore ? nextOffset : null,
+                    encoding: 'base64',
+                    dataBase64: b64,
+                });
+            })
+    );
 
     // ------------------------------------------------------------------
     // 1. Identity & Permissions

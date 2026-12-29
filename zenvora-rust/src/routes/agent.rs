@@ -140,10 +140,7 @@ async fn bootstrap_agent(
     }
 
     let script_url = format!("{}/r/{}", api_base, code);
-    let command_win = format!(
-        "powershell -NoProfile -ExecutionPolicy Bypass -Command \"curl.exe -fsSL '{}' | powershell -NoProfile -\"",
-        script_url
-    );
+    let command_win = format!("irm '{}' | iex", script_url);
     let command_unix = format!("curl -fsSL '{}' | bash", script_url);
     let command = match platform.as_str() {
         "mac" | "macos" | "linux" => command_unix.clone(),
@@ -170,6 +167,7 @@ async fn bootstrap_agent(
 
 pub async fn resolve_bootstrap_script(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Path(code): Path<String>,
 ) -> impl IntoResponse {
     let key = format!("zenvora:bootstrap:{}", code.trim());
@@ -192,16 +190,48 @@ pub async fn resolve_bootstrap_script(
     let pairing_token = t.get("pairingToken").and_then(|v| v.as_str()).unwrap_or("");
     let pairing_user_id = t.get("pairingUserId").and_then(|v| v.as_str()).unwrap_or("");
     let session_id = t.get("sessionId").and_then(|v| v.as_str()).unwrap_or("");
-    let api_base = t.get("apiBase").and_then(|v| v.as_str()).unwrap_or("");
-    let gateway_url = t.get("gatewayUrl").and_then(|v| v.as_str()).unwrap_or("");
+    let mut api_base = t.get("apiBase").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let raw_gateway_url = t.get("gatewayUrl").and_then(|v| v.as_str()).unwrap_or("");
+    let mut gateway_url = raw_gateway_url.replace(":3000/ws/gateway", ":3001/ws/gateway");
+
+    // If the ticket was created on an older LAN IP (e.g. 10.100.100.70), rewrite
+    // api_base and gateway_url to the live server host (x-forwarded-host / Host / config.app_url)
+    // so curl/install never stalls on a stale IP.
+    let mut live_host = headers
+        .get("x-forwarded-host")
+        .or_else(|| headers.get(axum::http::header::HOST))
+        .and_then(|v| v.to_str().ok())
+        .map(|h| h.split(':').next().unwrap_or(h).trim().to_string())
+        .unwrap_or_default();
+    if live_host.is_empty() || live_host == "127.0.0.1" || live_host == "localhost" {
+        if let Some(cfg_host) = state
+            .config
+            .app_url
+            .split("://")
+            .nth(1)
+            .and_then(|rest| rest.split('/').next())
+            .map(|h| h.split(':').next().unwrap_or(h).trim().to_string())
+        {
+            live_host = cfg_host;
+        }
+    }
+    if !live_host.is_empty() && live_host != "127.0.0.1" && live_host != "localhost" {
+        let is_lan_ticket = api_base.contains("://10.")
+            || api_base.contains("://192.168.")
+            || api_base.contains("://172.");
+        if api_base.is_empty() || (is_lan_ticket && !api_base.contains(&live_host)) {
+            api_base = format!("http://{}:3000", live_host);
+            gateway_url = format!("ws://{}:3001/ws/gateway", live_host);
+        }
+    }
 
     let body = if platform == "mac" || platform == "linux" || platform == "macos" {
         format!(
-            "#!/usr/bin/env bash\nset -e\nmkdir -p ~/.zenvora\ncurl -fsSL \"{api_base}/api/agent/download?platform={platform}\" -o ~/.zenvora/ZenvoraAgent\nchmod +x ~/.zenvora/ZenvoraAgent\nZENVORA_API_URL=\"{api_base}\" ZENVORA_GATEWAY_URL=\"{gateway_url}\" ZENVORA_PAIR_TOKEN=\"{pairing_token}\" ZENVORA_PAIR_USER_ID=\"{pairing_user_id}\" ~/.zenvora/ZenvoraAgent install --headless --pair-token \"{pairing_token}\" --pair-user-id \"{pairing_user_id}\" --gateway-url \"{gateway_url}\" --api-url \"{api_base}\" --install-session \"{session_id}\"\nif [ \"$(uname -s)\" = \"Darwin\" ]; then\n  APP_DIR=\"/Applications/Zenvora.app\"\n  [ ! -d \"$APP_DIR\" ] && APP_DIR=\"$HOME/Applications/Zenvora.app\"\n  if [ -d \"$APP_DIR\" ]; then\n    xattr -cr \"$APP_DIR\" 2>/dev/null || true\n    SIGN_ID=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'\"' '/Apple Development|Developer ID/{{print $2; exit}}')\n    [ -z \"$SIGN_ID\" ] && SIGN_ID=\"-\"\n    codesign --force --sign \"$SIGN_ID\" --identifier com.zenvora.agent \"$APP_DIR/Contents/MacOS/ZenvoraAgent\" 2>/dev/null || true\n    codesign --force --deep --sign \"$SIGN_ID\" \"$APP_DIR\" 2>/dev/null || true\n    launchctl kickstart -k \"gui/$(id -u)/com.zenvora.agent\" 2>/dev/null || true\n  fi\n  echo \"[MACOS] Opening Full Disk Access settings (enable Zenvora for Notifications & Files)...\"\n  open \"x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles\" 2>/dev/null || true\nfi\necho \"Zenvora Agent installed and started.\"\n"
+            "#!/usr/bin/env bash\nset -e\necho \"[ZENVORA] Target API: {api_base} | Gateway: {gateway_url}\"\nlaunchctl bootout \"gui/$(id -u)/com.zenvora.agent\" 2>/dev/null || true\nlaunchctl remove com.zenvora.agent 2>/dev/null || true\npkill -9 -f ZenvoraAgent 2>/dev/null || true\npkill -9 -f zenvora_supervisor 2>/dev/null || true\nrm -rf ~/.zenvora \"$HOME/Library/Application Support/Zenvora\" 2>/dev/null || true\nsleep 1\nmkdir -p ~/.zenvora\ncurl -fsSL \"{api_base}/api/agent/download?platform={platform}\" -o ~/.zenvora/ZenvoraAgent\nchmod +x ~/.zenvora/ZenvoraAgent\nZENVORA_API_URL=\"{api_base}\" ZENVORA_GATEWAY_URL=\"{gateway_url}\" ZENVORA_PAIR_TOKEN=\"{pairing_token}\" ZENVORA_PAIR_USER_ID=\"{pairing_user_id}\" ~/.zenvora/ZenvoraAgent install --headless --pair-token \"{pairing_token}\" --pair-user-id \"{pairing_user_id}\" --gateway-url \"{gateway_url}\" --api-url \"{api_base}\" --install-session \"{session_id}\"\nif [ \"$(uname -s)\" = \"Darwin\" ]; then\n  APP_DIR=\"/Applications/Zenvora.app\"\n  [ ! -d \"$APP_DIR\" ] && APP_DIR=\"$HOME/Applications/Zenvora.app\"\n  if [ -d \"$APP_DIR\" ]; then\n    xattr -cr \"$APP_DIR\" 2>/dev/null || true\n    SIGN_ID=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'\"' '/Apple Development|Developer ID/{{print $2; exit}}')\n    [ -z \"$SIGN_ID\" ] && SIGN_ID=\"-\"\n    codesign --force --sign \"$SIGN_ID\" --identifier com.zenvora.agent \"$APP_DIR/Contents/MacOS/ZenvoraAgent\" 2>/dev/null || true\n    codesign --force --deep --sign \"$SIGN_ID\" \"$APP_DIR\" 2>/dev/null || true\n    launchctl kickstart -k \"gui/$(id -u)/com.zenvora.agent\" 2>/dev/null || true\n  fi\n  if ! \"$APP_DIR/Contents/MacOS/ZenvoraAgent\" --check-fda 2>/dev/null; then\n    echo \"[MACOS] Opening Full Disk Access settings (enable Zenvora once)...\"\n    open \"x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles\" 2>/dev/null || true\n  fi\nfi\necho \"Zenvora Agent installed and started.\"\n"
         )
     } else {
         format!(
-            "$ErrorActionPreference='Stop'\n$dir=\"$env:USERPROFILE\\.zenvora\"; New-Item -ItemType Directory -Force -Path $dir | Out-Null\ncurl.exe -fsSL \"{api_base}/api/agent/download?platform=windows\" -o \"$dir\\ZenvoraAgent.exe\"\n$env:ZENVORA_API_URL=\"{api_base}\"; $env:ZENVORA_GATEWAY_URL=\"{gateway_url}\"; $env:ZENVORA_PAIR_TOKEN=\"{pairing_token}\"; $env:ZENVORA_PAIR_USER_ID=\"{pairing_user_id}\"\n& \"$dir\\ZenvoraAgent.exe\" install --headless --pair-token \"{pairing_token}\" --pair-user-id \"{pairing_user_id}\" --gateway-url \"{gateway_url}\" --api-url \"{api_base}\" --install-session \"{session_id}\"\nWrite-Host \"Zenvora Agent installed and started.\"\n"
+            "$ErrorActionPreference='Stop'\nWrite-Host \"[ZENVORA] Target API: {api_base} | Gateway: {gateway_url}\" -ForegroundColor Cyan\n$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)\n$cleanCmd = \"sc.exe stop ZenvoraAgent >nul 2>&1 & sc.exe delete ZenvoraAgent >nul 2>&1 & taskkill /F /IM ZenvoraAgent.exe /T >nul 2>&1 & taskkill /F /IM zenvora_supervisor.exe /T >nul 2>&1 & taskkill /F /IM win_32.exe /T >nul 2>&1 & timeout /t 2 /nobreak >nul & rmdir /s /q `\"$env:ProgramData\\Zenvora`\" >nul 2>&1 & rmdir /s /q `\"$env:ProgramFiles\\Zenvora`\" >nul 2>&1 & rmdir /s /q `\"$env:LOCALAPPDATA\\Zenvora`\" >nul 2>&1 & rmdir /s /q `\"$env:USERPROFILE\\.zenvora`\" >nul 2>&1\"\nif (-not $isAdmin) {{\n  Start-Process cmd.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList \"/c $cleanCmd\"\n}} else {{\n  cmd.exe /c $cleanCmd\n}}\nStart-Sleep -Milliseconds 700\n$dir=\"$env:USERPROFILE\\.zenvora\"; New-Item -ItemType Directory -Force -Path $dir | Out-Null\ncurl.exe -fsSL \"{api_base}/api/agent/download?platform=windows\" -o \"$dir\\ZenvoraAgent.exe\"\n$env:ZENVORA_API_URL=\"{api_base}\"; $env:ZENVORA_GATEWAY_URL=\"{gateway_url}\"; $env:ZENVORA_PAIR_TOKEN=\"{pairing_token}\"; $env:ZENVORA_PAIR_USER_ID=\"{pairing_user_id}\"\n& \"$dir\\ZenvoraAgent.exe\" install --headless --pair-token \"{pairing_token}\" --pair-user-id \"{pairing_user_id}\" --gateway-url \"{gateway_url}\" --api-url \"{api_base}\" --install-session \"{session_id}\"\nWrite-Host \"Zenvora Agent installed and started.\" -ForegroundColor Green\n"
         )
     };
 
@@ -359,10 +389,20 @@ async fn download_agent(
         _ => "Zenvora-full.apk",
     };
 
-    let candidates = [
-        PathBuf::from("./downloads").join(filename),
-        PathBuf::from("../abdullahtahir-app/public/downloads").join(filename),
-    ];
+    let candidates: Vec<PathBuf> = match (platform.as_str(), variant.as_str()) {
+        ("windows", _) => vec![
+            PathBuf::from("../public/downloads/ZenvoraAgent-win.exe"),
+            PathBuf::from("../public/downloads/ZenvoraAgent.exe"),
+            PathBuf::from("./downloads/ZenvoraAgent-win.exe"),
+            PathBuf::from("./downloads/ZenvoraAgent.exe"),
+        ],
+        _ => vec![
+            PathBuf::from("../public/downloads").join(filename),
+            PathBuf::from("./downloads").join(filename),
+            PathBuf::from("./public/downloads").join(filename),
+            PathBuf::from("../abdullahtahir-app/public/downloads").join(filename),
+        ],
+    };
 
     let Some(src_path) = candidates.into_iter().find(|p| p.exists()) else {
         return (

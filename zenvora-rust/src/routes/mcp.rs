@@ -176,9 +176,9 @@ async fn delete_token(
 
 async fn list_mcp_logs(State(state): State<AppState>, auth: AuthUser) -> impl IntoResponse {
     let see_all = auth.role == "admin" && auth.admin_unlocked;
-    let rows = sqlx::query_as::<_, (i64, String, Option<String>, String, i32, chrono::DateTime<chrono::Utc>)>(
-        "SELECT id, method, tool_name, status, duration_ms, created_at FROM mcp_logs
-         WHERE ($1 OR user_id = $2) ORDER BY created_at DESC LIMIT 100",
+    let rows = sqlx::query_as::<_, (i64, String, Option<String>, String, i32, Value, chrono::DateTime<chrono::Utc>)>(
+        "SELECT id, method, tool_name, status, duration_ms, COALESCE(payload, '{}'::jsonb), created_at FROM mcp_logs
+         WHERE ($1 OR user_id = $2) ORDER BY created_at DESC LIMIT 200",
     )
     .bind(see_all)
     .bind(auth.id)
@@ -188,8 +188,21 @@ async fn list_mcp_logs(State(state): State<AppState>, auth: AuthUser) -> impl In
 
     let logs: Vec<Value> = rows
         .into_iter()
-        .map(|(id, method, tool, status, dur, at)| {
-            json!({ "id": id, "method": method, "toolName": tool, "status": status, "durationMs": dur, "createdAt": at.to_rfc3339() })
+        .map(|(id, method, tool, status, dur, payload, at)| {
+            let dev_id = payload
+                .get("deviceId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            json!({
+                "id": id,
+                "method": method,
+                "toolName": tool,
+                "status": status,
+                "success": status != "error",
+                "durationMs": dur,
+                "deviceId": dev_id,
+                "createdAt": at.to_rfc3339()
+            })
         })
         .collect();
     Json(json!({ "success": true, "logs": logs }))
@@ -439,6 +452,7 @@ pub(super) async fn exec_file_action(
 
     let mut payload = json!({
         "request_id": req_id,
+        "_requestId": req_id,
         "op": op,
         "action": op,
         "path": path,
@@ -464,7 +478,7 @@ pub(super) async fn exec_file_action(
         return json!({ "isError": true, "content": [{ "type": "text", "text": "Failed to send file action to agent" }] });
     }
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
@@ -631,6 +645,10 @@ async fn capture_live_frame(
 
 fn tool_definitions() -> Value {
     let mut tools = vec![
+        json!({ "name": "get_zenvora_guide", "description": "Get complete Zenvora instructions, architecture overview, pairing steps, CLI/GUI/APK install guides, and troubleshooting help", "inputSchema": { "type": "object", "properties": { "topic": { "type": "string", "description": "overview | pairing | windows | mac | linux | android | troubleshooting | all" } } } }),
+        json!({ "name": "get_pairing_info", "description": "Get the authenticated user's live pairingToken, pairingUserId, API URL, Gateway WebSocket URL, and step-by-step instructions to pair any device", "inputSchema": { "type": "object", "properties": {} } }),
+        json!({ "name": "generate_install_cli", "description": "Generate a live 15-minute one-line CLI installer command (PowerShell 'irm | iex' for Windows, 'curl -fsSL | bash' for macOS/Linux) pre-configured with the user's pairing credentials", "inputSchema": { "type": "object", "properties": { "platform": { "type": "string", "description": "windows | mac | linux (default: windows)" } } } }),
+        json!({ "name": "get_gui_download_links", "description": "Get direct download links for Zenvora GUI installers (Windows .exe, Android Full APK, Android Auto-Config APK with embedded pairing, macOS, Linux)", "inputSchema": { "type": "object", "properties": { "platform": { "type": "string", "description": "windows | android | mac | linux | all (default: all)" }, "autoConfig": { "type": "boolean", "description": "Include auto-config pairing parameters in download URL (default: true)" } } } }),
         json!({ "name": "who_am_i", "description": "Get authenticated MCP user and permissions", "inputSchema": { "type": "object", "properties": {} } }),
         json!({ "name": "list_devices", "description": "List all paired devices with live online/offline status, IP, OS, battery, and hardware info", "inputSchema": { "type": "object", "properties": {} } }),
         json!({ "name": "get_device_details", "description": "Get detailed hardware, geo, network, and presence info for a device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" } } } }),
@@ -661,7 +679,8 @@ fn tool_definitions() -> Value {
         json!({ "name": "vault_read_file", "description": "Read a text file from the Zenvora Cloud/Virtual Vault", "inputSchema": { "type": "object", "properties": { "id": { "type": "string" }, "path": { "type": "string" } } } }),
         json!({ "name": "vault_write_file", "description": "Save a text file into the Zenvora Cloud/Virtual Vault", "inputSchema": { "type": "object", "properties": { "parentPath": { "type": "string" }, "name": { "type": "string" }, "content": { "type": "string" } }, "required": ["name", "content"] } }),
         json!({ "name": "list_files", "description": "List directory contents on a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" } } } }),
-        json!({ "name": "read_file", "description": "Read file contents from a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" } }, "required": ["path"] } }),
+        json!({ "name": "read_file", "description": "Read text file contents from a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" } }, "required": ["path"] } }),
+        json!({ "name": "download_file_chunked", "description": "Download any file (binary, video, image, zip, apk, pdf, text) from a connected device in byte-range chunks (same chunked engine as File Manager). Call repeatedly with nextOffset until hasMore is false.", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string", "description": "Absolute path of the file on the remote device" }, "offset": { "type": "number", "description": "Byte offset to start reading from (default: 0)" }, "chunkSize": { "type": "number", "description": "Chunk size in bytes (default: 524288 = 512KB, max: 2097152 = 2MB)" } }, "required": ["path"] } }),
         json!({ "name": "write_file", "description": "Write or update a file on a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" }, "content": { "type": "string" } }, "required": ["path", "content"] } }),
         json!({ "name": "search_files", "description": "Search for files by name/pattern on a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" }, "query": { "type": "string" } }, "required": ["query"] } }),
         json!({ "name": "create_directory", "description": "Create a directory on a connected device", "inputSchema": { "type": "object", "properties": { "deviceId": { "type": "string" }, "path": { "type": "string" } }, "required": ["path"] } }),
@@ -795,6 +814,7 @@ async fn mcp_rpc(
             json!({
                 "protocolVersion": "2024-11-05",
                 "serverInfo": { "name": "zenvora-rust-mcp", "version": env!("CARGO_PKG_VERSION") },
+                "instructions": "You are connected to Zenvora — a unified remote device control, monitoring, and automation platform for Windows, macOS, Linux, and Android.\n\nCore workflows:\n1. Onboarding, Pairing & Installation: Call `get_zenvora_guide` for full instructions, `get_pairing_info` for live pairingToken/pairingUserId/server URLs, `generate_install_cli` (platform: windows|mac|linux) for one-line CLI install commands (`irm | iex` on Windows, `curl | bash` on macOS/Linux), and `get_gui_download_links` for Windows GUI (.exe) and Android Full/Auto-Config APK direct downloads.\n2. Fleet Inspection: Call `list_devices` first to get exact `deviceId` and live online/offline status, then `get_device_details`, `get_system_metrics`, `agent_health_watchdog`, `get_activity_logs`, `get_browser_history`, `get_app_history`, `get_notifications`, `get_phone_calls_sms`, or `get_contacts`.\n3. Live Control: Use `run_shell_command`, `list_files`, `read_file`, `write_file`, `search_files`, `take_screenshot`, `capture_camera`, `gui_interact`, `batch_gui_actions`, `launch_app`, `open_url`, `get_clipboard`, `set_clipboard`, and `swarm_execute` across multiple devices.\n4. Offline Devices: Use `queue_offline_command` or `wake_on_lan` when a device is offline.\nAlways give clear, actionable responses and provide exact CLI commands or clickable GUI download links whenever the user asks how to connect or install an agent.",
                 "capabilities": {
                     "tools": { "listChanged": false },
                     "resources": { "subscribe": false, "listChanged": false },
@@ -908,7 +928,20 @@ async fn mcp_rpc(
         }
         "tools/call" => {
             let params = req.params.unwrap_or_else(|| json!({}));
-            let tool_name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let raw_tool_name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let tool_name = match raw_tool_name {
+                "list_directory" | "ls" | "dir" | "browse_files" => "list_files",
+                "download_file" | "read_file_chunked" | "get_file_chunk" | "fetch_file" => "download_file_chunked",
+                "get_device_telemetry" | "get_device_info" | "device_info" | "device_details" => "get_device_details",
+                "shell" | "exec_command" | "execute_command" | "run_command" => "run_shell_command",
+                "screenshot" | "capture_screen" => "take_screenshot",
+                "camera" | "take_photo" => "capture_camera",
+                "install_cli" | "get_cli" | "bootstrap_agent" | "cli_command" => "generate_install_cli",
+                "download_agent" | "get_gui" | "get_apk" | "download_links" => "get_gui_download_links",
+                "pair_device" | "how_to_pair" | "pairing_info" => "get_pairing_info",
+                "help" | "guide" | "docs" | "instructions" => "get_zenvora_guide",
+                other => other,
+            };
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             logged_tool = Some(tool_name.to_string());
             req_args_for_log = args.clone();
@@ -931,6 +964,182 @@ async fn mcp_rpc(
                 json!({ "isError": true, "content": [{ "type": "text", "text": format!("Permission denied: this MCP token has allowDestructive=false and cannot run '{}'.", tool_name) }] })
             } else {
                 match tool_name {
+                "get_zenvora_guide" => {
+                    let topic = args.get("topic").and_then(|v| v.as_str()).unwrap_or("all").to_lowercase();
+                    let api_base = state.config.app_url.trim_end_matches('/').to_string();
+                    let gw_url = format!("{}/ws/gateway", api_base.replacen("http", "ws", 1).replace(":3000", ":3001"));
+                    let guide = json!({
+                        "platform": "Zenvora Remote Device Control & MCP Core",
+                        "topic": topic,
+                        "server": { "apiUrl": api_base, "gatewayUrl": gw_url },
+                        "overview": "Zenvora connects Windows, macOS, Linux, and Android devices to your dashboard and AI agents via a high-speed WebSocket gateway and MCP server.",
+                        "howToPair": [
+                            "1. Call `get_pairing_info` to fetch your 6-digit Pairing Token and Pairing User ID.",
+                            "2. For desktop (Windows / macOS / Linux): call `generate_install_cli` with platform='windows'|'mac'|'linux' and run the returned command in PowerShell or Terminal. It auto-cleans old agents, downloads the latest binary, pairs automatically, and installs auto-start service.",
+                            "3. For Windows GUI or Android APK: call `get_gui_download_links` to get direct Full or Auto-Config download links (Auto-Config embeds your server URL & pairing token so zero manual typing is needed).",
+                            "4. Verify connection by calling `list_devices`."
+                        ],
+                        "platforms": {
+                            "windows": {
+                                "cli": "Run `irm '<apiBase>/r/<CODE>' | iex` in PowerShell (generate fresh code via `generate_install_cli`).",
+                                "gui": "Download ZenvoraAgent-win.exe via `get_gui_download_links` (Full GUI or Auto-Config)."
+                            },
+                            "mac": {
+                                "cli": "Run `curl -fsSL '<apiBase>/r/<CODE>' | bash` in Terminal (generate fresh code via `generate_install_cli`). Enable Full Disk Access & Screen Recording once if prompted."
+                            },
+                            "linux": {
+                                "cli": "Run `curl -fsSL '<apiBase>/r/<CODE>' | bash` in Bash (generate fresh code via `generate_install_cli`)."
+                            },
+                            "android": {
+                                "apk": "Download Full APK or Auto-Config APK via `get_gui_download_links(platform='android', autoConfig=true)`. Install APK, grant Accessibility/Notification/Storage permissions once."
+                            }
+                        },
+                        "troubleshooting": [
+                            "If a device shows offline, run `list_devices` to check lastSeen, or `queue_offline_command` to execute automatically when it reconnects.",
+                            "If LAN IP changed, run `scripts/switch-ip.sh` on the host machine and re-run the CLI installer on agents.",
+                            "On macOS, ensure Full Disk Access and Screen Recording are enabled for Zenvora.app in System Settings -> Privacy & Security."
+                        ]
+                    });
+                    json!({ "content": [{ "type": "text", "text": guide.to_string() }] })
+                }
+                "get_pairing_info" => {
+                    let row = sqlx::query_as::<_, (Option<String>, Option<String>, String)>(
+                        "SELECT pairing_token, pairing_user_id, email FROM users WHERE id = $1 LIMIT 1",
+                    )
+                    .bind(auth.id)
+                    .fetch_optional(&state.db)
+                    .await
+                    .ok()
+                    .flatten();
+                    let (ptok, puid, email) = row.unwrap_or((None, None, auth.email.clone()));
+                    let api_base = state.config.app_url.trim_end_matches('/').to_string();
+                    let gw_url = format!("{}/ws/gateway", api_base.replacen("http", "ws", 1).replace(":3000", ":3001"));
+                    json!({
+                        "content": [{
+                            "type": "text",
+                            "text": json!({
+                                "email": email,
+                                "pairingToken": ptok.unwrap_or_default(),
+                                "pairingUserId": puid.unwrap_or_else(|| auth.id.to_string()),
+                                "apiUrl": api_base,
+                                "gatewayUrl": gw_url,
+                                "nextSteps": [
+                                    "Call `generate_install_cli` with platform='windows'|'mac'|'linux' for a 1-line CLI installer.",
+                                    "Call `get_gui_download_links` for Windows GUI (.exe) and Android Full / Auto-Config APK links."
+                                ]
+                            }).to_string()
+                        }]
+                    })
+                }
+                "generate_install_cli" => {
+                    let platform = args.get("platform").and_then(|v| v.as_str()).unwrap_or("windows").to_lowercase();
+                    let row = sqlx::query_as::<_, (Option<String>, Option<String>)>(
+                        "SELECT pairing_token, pairing_user_id FROM users WHERE id = $1 LIMIT 1",
+                    )
+                    .bind(auth.id)
+                    .fetch_optional(&state.db)
+                    .await
+                    .ok()
+                    .flatten();
+                    let (ptok, puid) = row.unwrap_or((None, None));
+                    let pairing_token = ptok.unwrap_or_default();
+                    let pairing_user_id = puid.unwrap_or_else(|| auth.id.to_string());
+                    if pairing_token.trim().is_empty() {
+                        json!({ "isError": true, "content": [{ "type": "text", "text": "Pairing token not configured for this account. Set a 6-digit pairing token in Settings first." }] })
+                    } else {
+                        let api_base = state.config.app_url.trim_end_matches('/').to_string();
+                        let gateway_url = format!("{}/ws/gateway", api_base.replacen("http", "ws", 1).replace(":3000", ":3001"));
+                        let code = format!("ZV-{}", Uuid::new_v4().simple().to_string()[..8].to_uppercase());
+                        let session_id = format!("mcp-{}", chrono::Utc::now().timestamp_millis());
+                        let expires_at = (chrono::Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
+                        let ticket = json!({
+                            "code": code,
+                            "userId": auth.id,
+                            "pairingToken": pairing_token,
+                            "pairingUserId": pairing_user_id,
+                            "sessionId": session_id,
+                            "apiBase": api_base,
+                            "gatewayUrl": gateway_url,
+                            "downloadUrl": format!("{}/api/agent/download", api_base),
+                            "platform": platform,
+                            "expiresAt": expires_at,
+                        });
+                        if let Ok(mut conn) = state.redis.get().await {
+                            let key = format!("zenvora:bootstrap:{}", code);
+                            let _: Result<(), _> = deadpool_redis::redis::cmd("SETEX")
+                                .arg(&key)
+                                .arg(900)
+                                .arg(ticket.to_string())
+                                .query_async(&mut conn)
+                                .await;
+                        }
+                        let script_url = format!("{}/r/{}", api_base, code);
+                        let command = match platform.as_str() {
+                            "mac" | "macos" | "linux" => format!("curl -fsSL '{}' | bash", script_url),
+                            _ => format!("irm '{}' | iex", script_url),
+                        };
+                        json!({
+                            "content": [{
+                                "type": "text",
+                                "text": json!({
+                                    "platform": platform,
+                                    "code": code,
+                                    "command": command,
+                                    "scriptUrl": script_url,
+                                    "expiresAt": expires_at,
+                                    "instructions": if platform == "windows" {
+                                        "Open Windows PowerShell, paste the command, and press Enter. Old agent versions are automatically cleaned and replaced."
+                                    } else {
+                                        "Open Terminal, paste the command, and press Enter. Old agent versions are automatically cleaned and replaced."
+                                    }
+                                }).to_string()
+                            }]
+                        })
+                    }
+                }
+                "get_gui_download_links" => {
+                    let platform = args.get("platform").and_then(|v| v.as_str()).unwrap_or("all").to_lowercase();
+                    let auto_cfg = args.get("autoConfig").and_then(|v| v.as_bool()).unwrap_or(true);
+                    let row = sqlx::query_as::<_, (Option<String>, Option<String>)>(
+                        "SELECT pairing_token, pairing_user_id FROM users WHERE id = $1 LIMIT 1",
+                    )
+                    .bind(auth.id)
+                    .fetch_optional(&state.db)
+                    .await
+                    .ok()
+                    .flatten();
+                    let (ptok, puid) = row.unwrap_or((None, None));
+                    let pairing_token = ptok.unwrap_or_default();
+                    let pairing_user_id = puid.unwrap_or_else(|| auth.id.to_string());
+                    let api_base = state.config.app_url.trim_end_matches('/').to_string();
+                    let ac_qs = if auto_cfg && !pairing_token.is_empty() {
+                        format!("&autoConfig=1&pairingToken={}&userId={}&serverUrl={}", pairing_token, pairing_user_id, api_base)
+                    } else {
+                        String::new()
+                    };
+                    let links = json!({
+                        "windows": {
+                            "fullGui": format!("{}/api/agent/download?platform=windows&variant=full", api_base),
+                            "autoConfigGui": format!("{}/api/agent/download?platform=windows&variant=full{}", api_base, ac_qs)
+                        },
+                        "android": {
+                            "fullApk": format!("{}/api/agent/download?platform=android&variant=full", api_base),
+                            "autoConfigApk": format!("{}/api/agent/download?platform=android&variant=full{}", api_base, ac_qs),
+                            "liteApk": format!("{}/api/agent/download?platform=android&variant=lite", api_base)
+                        },
+                        "mac": {
+                            "binary": format!("{}/api/agent/download?platform=mac", api_base)
+                        },
+                        "linux": {
+                            "binary": format!("{}/api/agent/download?platform=linux", api_base)
+                        }
+                    });
+                    let selected = match platform.as_str() {
+                        "windows" | "android" | "mac" | "linux" => json!({ "platform": platform, "links": links[&platform] }),
+                        _ => json!({ "platform": "all", "links": links }),
+                    };
+                    json!({ "content": [{ "type": "text", "text": selected.to_string() }] })
+                }
                 "who_am_i" => json!({
                     "content": [{ "type": "text", "text": json!({ "id": auth.id, "email": auth.email, "role": auth.role, "engine": "zenvora-rust" }).to_string() }]
                 }),
@@ -1438,6 +1647,71 @@ async fn mcp_rpc(
                     Ok(a) => {
                         let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
                         exec_file_action(&state, &a, "FILE_READ_TEXT", p, json!({})).await
+                    }
+                    Err(e) => e,
+                },
+                "download_file_chunked" => match resolve_agent(&state, &auth, dev_arg) {
+                    Ok(a) => {
+                        let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                        let offset = args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
+                        let chunk_size = args
+                            .get("chunkSize")
+                            .or_else(|| args.get("length"))
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(524_288)
+                            .clamp(4_096, 2_097_152);
+                        let raw = exec_file_action(
+                            &state,
+                            &a,
+                            "FILE_DOWNLOAD",
+                            p,
+                            json!({ "offset": offset, "length": chunk_size }),
+                        )
+                        .await;
+                        if raw.get("isError").and_then(|v| v.as_bool()) == Some(true) {
+                            raw
+                        } else {
+                            let parsed: Value = raw
+                                .pointer("/content/0/text")
+                                .and_then(|t| t.as_str())
+                                .and_then(|s| serde_json::from_str(s).ok())
+                                .unwrap_or_else(|| json!({}));
+                            let fr = parsed.get("file_result").unwrap_or(&parsed);
+                            if let Some(err) = fr.get("error").and_then(|v| v.as_str()) {
+                                json!({ "isError": true, "content": [{ "type": "text", "text": err }] })
+                            } else {
+                                let b64 = fr.get("content_b64").and_then(|v| v.as_str()).unwrap_or("");
+                                let total_size = fr.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+                                let approx_bytes = (b64.len() * 3) / 4;
+                                let bytes_read = fr
+                                    .get("bytes_read")
+                                    .or_else(|| fr.get("length"))
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or(approx_bytes as u64);
+                                let next_offset = offset + bytes_read;
+                                let has_more = fr
+                                    .get("has_more")
+                                    .and_then(|v| v.as_bool())
+                                    .unwrap_or(total_size > 0 && next_offset < total_size && bytes_read > 0);
+                                json!({
+                                    "content": [{
+                                        "type": "text",
+                                        "text": json!({
+                                            "deviceId": a.device_id,
+                                            "path": p,
+                                            "offset": offset,
+                                            "chunkSize": chunk_size,
+                                            "bytesRead": bytes_read,
+                                            "totalSize": total_size,
+                                            "hasMore": has_more,
+                                            "nextOffset": if has_more { Some(next_offset) } else { None },
+                                            "encoding": "base64",
+                                            "dataBase64": b64
+                                        }).to_string()
+                                    }]
+                                })
+                            }
+                        }
                     }
                     Err(e) => e,
                 },

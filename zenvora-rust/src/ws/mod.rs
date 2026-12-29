@@ -100,6 +100,32 @@ pub async fn ws_media_handler(
     ws.on_upgrade(move |socket| handle_socket(socket, state, user_auth, true))
 }
 
+fn is_droppable_video_binary(bin: &[u8]) -> bool {
+    if bin.is_empty() {
+        return false;
+    }
+    let tag = if bin[0] == 0xfe && bin.len() >= 3 {
+        let id_len = bin[1] as usize;
+        bin.get(2 + id_len).copied()
+    } else if zvframe::is_zv_frame(bin) {
+        if let Some((zv_type, _, payload)) = zvframe::decode_zv_frame(bin) {
+            if zv_type == zvframe::MSG_MEDIA_FRAME {
+                payload.first().copied()
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        Some(bin[0])
+    };
+    // Only live video frames (0x01 camera stream, 0x03 raw rgb, 0x04 screen stream)
+    // use latest-frame-wins. Audio (0x0A/0x0B), files (0x06), and snapshots (0x02/0x05)
+    // must NEVER be dropped.
+    matches!(tag, Some(0x01 | 0x03 | 0x04))
+}
+
 async fn handle_socket(
     socket: WebSocket,
     state: AppState,
@@ -107,23 +133,28 @@ async fn handle_socket(
     is_media: bool,
 ) {
     let (mut ws_tx, mut ws_rx) = socket.split();
-    let (tx, mut rx) = mpsc::channel::<Message>(256);
+    let (tx, mut rx) = mpsc::channel::<Message>(1024);
     let conn_id = Uuid::new_v4();
 
     let writer_task = tokio::spawn(async move {
         while let Some(mut msg) = rx.recv().await {
-            // Latest-frame-wins for binary media streams: drop stale queued video frames
-            // while preserving any non-binary control/JSON message immediately.
-            if matches!(msg, Message::Binary(_)) {
-                while let Ok(next_msg) = rx.try_recv() {
-                    if matches!(next_msg, Message::Binary(_)) {
-                        msg = next_msg;
-                    } else {
-                        if ws_tx.send(msg).await.is_err() {
-                            return;
+            // Latest-frame-wins ONLY for live video frames; never drop audio (0x0A/0x0B),
+            // file transfers (0x06), snapshots, or control/JSON messages.
+            if let Message::Binary(ref bin) = msg {
+                if is_droppable_video_binary(bin) {
+                    while let Ok(next_msg) = rx.try_recv() {
+                        match next_msg {
+                            Message::Binary(ref next_bin) if is_droppable_video_binary(next_bin) => {
+                                msg = next_msg;
+                            }
+                            other => {
+                                if ws_tx.send(msg).await.is_err() {
+                                    return;
+                                }
+                                msg = other;
+                                break;
+                            }
                         }
-                        msg = next_msg;
-                        break;
                     }
                 }
             }
@@ -226,6 +257,20 @@ async fn handle_socket(
                         .unwrap_or("")
                         .trim()
                         .to_string();
+                    let auth_token = pkt
+                        .get("authToken")
+                        .or_else(|| pkt.get("token"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let resolved_uid_str = if user_id_str.is_empty() && !auth_token.is_empty() {
+                        decode_user_token(&state, &auth_token)
+                            .map(|(uid, _)| uid.to_string())
+                            .unwrap_or_default()
+                    } else {
+                        user_id_str
+                    };
                     let hostname = pkt
                         .get("hostname")
                         .and_then(|v| v.as_str())
@@ -242,7 +287,8 @@ async fn handle_socket(
                         &device_id,
                         &pairing_token,
                         &pairing_user_id,
-                        &user_id_str,
+                        &resolved_uid_str,
+                        &auth_token,
                     )
                     .await
                     {
@@ -308,6 +354,7 @@ async fn handle_socket(
                             });
                         }
                         authed_agent = Some((device_id.clone(), uid, hostname.clone(), platform.clone()));
+                        tracing::info!("Agent WS authed device={} platform={} is_media={}", device_id, platform, is_media);
 
                         let _ = tx.try_send(Message::Text(
                             json!({
@@ -335,6 +382,7 @@ async fn handle_socket(
                             );
                         }
                     } else {
+                        tracing::warn!("Agent WS auth_error device={} pkt={}", device_id, text);
                         let _ = tx.try_send(Message::Text(
                             json!({ "type": "auth_error", "message": "Invalid pairing token or device" }).to_string(),
                         ));
@@ -470,6 +518,7 @@ async fn handle_socket(
                                         "",
                                         "",
                                         "",
+                                        "",
                                     )
                                     .await
                                     {
@@ -526,6 +575,21 @@ async fn handle_socket(
                     let wrapped = fanout::wrap_device_binary(device_id, &bin);
                     fanout::broadcast_to_user_dashboards(&state, uid, Message::Binary(wrapped));
                 } else if let Some((uid, ref role)) = authed_dashboard {
+                    if bin.len() >= 3 && bin[0] == 0xFD {
+                        let id_len = bin[1] as usize;
+                        if bin.len() >= 2 + id_len + 1 {
+                            let target_id = std::str::from_utf8(&bin[2..2 + id_len]).unwrap_or("");
+                            let inner = bin[2 + id_len..].to_vec();
+                            let _ = fanout::dispatch_to_agent(
+                                &state,
+                                uid,
+                                role,
+                                target_id,
+                                Message::Binary(inner),
+                            );
+                            continue;
+                        }
+                    }
                     for agent in state.hub.agents.iter() {
                         if role == "admin" || agent.user_id == uid {
                             let _ = agent.tx.try_send(Message::Binary(bin.clone()));

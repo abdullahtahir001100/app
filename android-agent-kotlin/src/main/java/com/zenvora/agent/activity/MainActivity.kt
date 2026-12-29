@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
     private fun showChangeServerDialog() {
         val input = EditText(this).apply {
             setText(AgentPrefs.apiUrl(this@MainActivity))
-            hint = "http://192.168.100.32:3000"
+            hint = "http://192.168.100.32:3001"
             setSingleLine(true)
             setPadding(48, 32, 48, 32)
         }
@@ -106,7 +106,8 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) {
             serverRaw.removePrefix("http://").removePrefix("https://").removePrefix("ws://").removePrefix("wss://").substringBefore("/")
         }
-        findViewById<TextView>(R.id.ipText)?.text = if (serverHost.isBlank()) "—" else "$serverHost ✎"
+        findViewById<TextView>(R.id.ipText)?.text =
+            if (serverHost.isBlank()) "—" else "$serverHost · ws://$serverHost/ws/gateway ✎"
 
         val transport = activeTransportLabel()
         val adbOn = try {

@@ -10,7 +10,7 @@ use crate::system::CameraState;
 pub struct AgentState {
     pub camera: CameraState,
     pub screen: ScreenState,
-    pub files: FileState,
+    pub files: Arc<FileState>,
     pub audio: AudioState,
     pub shell: ShellState,
     pub activity_logger: Option<Arc<ActivityLogger>>,
@@ -24,7 +24,7 @@ impl AgentState {
         Self {
             camera: CameraState::new(),
             screen: ScreenState::new(),
-            files: FileState::new(),
+            files: Arc::new(FileState::new()),
             audio: AudioState::new(),
             shell: ShellState::new(),
             activity_logger: None,
