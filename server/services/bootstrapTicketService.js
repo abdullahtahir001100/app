@@ -547,6 +547,7 @@ function buildInstallScript(ticket) {
         "    }",
         "    if ($pyCmd) { Ok ('Python found at: ' + $pyCmd) } else { Warn 'Python could not be installed automatically — autonomous engine will not be available' }",
         "  }",
+        "} catch { Warn ('Python setup skipped: ' + $_.Exception.Message) }",
         "Ok 'Installation Complete: Zenvora Agent connected and paired.'",
         "Post-InstallLog 'ok' 8 8 'Install completed successfully'",
         "Step 8 8 'Complete'",
